@@ -73,6 +73,7 @@ MAX_RETRIES     = _getint('opciones', 'max_retries',     2)
 CHUNK_SIZE      = _getint('opciones', 'chunk_size',      500)
 DODA_CHUNK_SIZE = _getint('opciones', 'doda_chunk_size', 100)
 AVC_CHUNK_SIZE  = _getint('opciones', 'avc_chunk_size',  100)
+DIAS_BAJAS_FULL_SYNC = _getint('opciones', 'dias_bajas_full_sync', 90)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Logging
@@ -407,16 +408,10 @@ def fetch_dodas(cur, since_dt=None):
     ligadas (SAAIO_DODADO) y la terminal resuelta vía SAAIO_IDEPED
     (CVE_IDEN='CR', COM_IDEN = clave de terminal) + SAAIC_REFIS.
 
-    since_dt=None  → sync completo: solo DODAs activos (FEC_BAJA IS NULL).
-                     Se usa en la primera sync de una patente y con --full-sync.
+    since_dt=None  → sync completo: DODAs activos o con baja reciente (dentro de dias_bajas_full_sync).
     since_dt=<dt>  → sync incremental: solo DODAs con cambios desde esa marca:
                        - FEC_DODAE >= since_dt  (nuevos)
                        - FEC_BAJA  >= since_dt  (recién dados de baja)
-                       - NUM_DODA que aparece en el BAJ_DODA de un DODA nuevo
-                         (el DODA reemplazado — puede ser viejo — para que
-                         Django lo marque como baja).
-                     En incremental NO se filtra FEC_BAJA IS NULL: los DODAs
-                     de baja fluyen con su fecha_baja poblada.
 
     Retorna una lista de dicts listos para el bloque "dodas" del payload:
         {id_doda, num_doda, patente, cve_caat, cve_capt, terminal_cve,
@@ -436,9 +431,11 @@ def fetch_dodas(cur, since_dt=None):
         LEFT JOIN SAAIC_REFIS rf ON rf.CVE_REFI = ip.COM_IDEN
     """
 
+    hoy = datetime.date.today()
     if since_dt is None:
-        cur.execute(select + " WHERE d.CVE_CAAT = ? AND d.FEC_BAJA IS NULL",
-                    (CVE_CAAT_KASU,))
+        limite_bajas = (hoy - datetime.timedelta(days=DIAS_BAJAS_FULL_SYNC)).strftime('%Y-%m-%d')
+        cur.execute(select + " WHERE d.CVE_CAAT = ? AND (d.FEC_BAJA IS NULL OR d.FEC_BAJA >= ?)",
+                    (CVE_CAAT_KASU, limite_bajas))
     else:
         since_str = since_dt.strftime('%Y-%m-%d %H:%M:%S')
         cur.execute(select + """
@@ -446,13 +443,8 @@ def fetch_dodas(cur, since_dt=None):
               AND (
                     d.FEC_DODAE >= ?
                  OR d.FEC_BAJA  >= ?
-                 OR TRIM(d.NUM_DODA) IN (
-                      SELECT TRIM(n.BAJ_DODA) FROM SAAIO_DODA n
-                      WHERE n.CVE_CAAT = ? AND n.BAJ_DODA IS NOT NULL
-                        AND n.FEC_DODAE >= ?
-                    )
               )
-        """, (CVE_CAAT_KASU, since_str, since_str, CVE_CAAT_KASU, since_str))
+        """, (CVE_CAAT_KASU, since_str, since_str))
 
     dodas = {}
     for row in cur.fetchall():
@@ -470,7 +462,7 @@ def fetch_dodas(cur, since_dt=None):
             'terminal_nombre': '',
             'fecha_doda':      fb_datetime_str(fec_dodae),
             'fecha_baja':      fb_datetime_str(fec_baja),
-            'baj_doda':        clean(baj_doda, 34),
+            'baj_doda':        clean(baj_doda, 40),
             'referencias':     [],
         })
         if not entry['terminal_cve'] and terminal_cve:
@@ -484,18 +476,22 @@ def fetch_dodas(cur, since_dt=None):
 
 def fetch_avisos_cruce(cur, since_dt=None):
     """Extrae avisos de cruce (AVC) y sus relaciones en tres consultas."""
-    base_where = "c.ACUSE_AVC IS NOT NULL"
+    base_where = "c.ACUSE_AVC IS NOT NULL AND TRIM(c.ACUSE_AVC) <> ''"
+    hoy = datetime.date.today()
+    today_str = hoy.strftime('%Y-%m-%d')
+    limite_bajas = (hoy - datetime.timedelta(days=DIAS_BAJAS_FULL_SYNC)).strftime('%Y-%m-%d')
+
     if since_dt:
-        filtro = f"{base_where} AND c.FEC_EMIAVC >= ?"
-        params = (since_dt,)
+        since_str = since_dt.strftime('%Y-%m-%d %H:%M:%S')
+        filtro = f"{base_where} AND (c.FEC_EMIAVC >= ? OR c.FEC_BAJA >= ?)"
+        params = (since_str, since_str)
     else:
-        today_str = datetime.date.today().strftime('%Y-%m-%d')
-        filtro = f"{base_where} AND c.FEC_VIGAVC >= ?"
-        params = (today_str,)
+        filtro = f"{base_where} AND (c.FEC_VIGAVC >= ? OR c.FEC_BAJA >= ?)"
+        params = (today_str, limite_bajas)
 
     # 1. Encabezado
     sql_cruce = f"""
-        SELECT c.ID_CRUCE, c.ACUSE_AVC, c.PAT_AGEN, c.FEC_EMIAVC, c.FEC_VIGAVC,
+        SELECT c.ID_CRUCE, c.ACUSE_AVC, c.PAT_AGEN, c.FEC_EMIAVC, c.FEC_VIGAVC, c.FEC_BAJA,
                c.TAG_CRUCE, c.GAF_CRUCE, c.NUM_PLACA
         FROM SAAIO_CRUCE c
         WHERE {filtro}
@@ -510,9 +506,10 @@ def fetch_avisos_cruce(cur, since_dt=None):
             "patente": clean(row[2]),
             "fecha_emision": fb_datetime_str(row[3]),
             "fecha_vigencia": fb_datetime_str(row[4]),
-            "tag": clean(row[5]),
-            "gafete": clean(row[6]),
-            "placa": clean(row[7]),
+            "fecha_baja": fb_datetime_str(row[5]),
+            "tag": clean(row[6]),
+            "gafete": clean(row[7]),
+            "placa": clean(row[8]),
             "referencias": [],
             "contenedores": []
         }
@@ -541,9 +538,11 @@ def fetch_avisos_cruce(cur, since_dt=None):
                     "rfc_importador": clean(cd_row[4], 20),
                 })
 
-        # 3. Contenedores y candados
+        # 3. Contenedores y candados (NUM_CAN1 a NUM_CAN10)
         sql_ve = f"""
-            SELECT ve.ID_CRUCE, ve.CONS_CONT, ve.NUM_CONT, ve.NUM_CAN1
+            SELECT ve.ID_CRUCE, ve.CONS_CONT, ve.NUM_CONT,
+                   ve.NUM_CAN1, ve.NUM_CAN2, ve.NUM_CAN3, ve.NUM_CAN4, ve.NUM_CAN5,
+                   ve.NUM_CAN6, ve.NUM_CAN7, ve.NUM_CAN8, ve.NUM_CAN9, ve.NUM_CAN10
             FROM SAAIO_CRUCEDVE ve
             WHERE ve.ID_CRUCE IN ({placeholders})
         """
@@ -551,12 +550,21 @@ def fetch_avisos_cruce(cur, since_dt=None):
         for ve_row in cur.fetchall():
             id_cruce = ve_row[0]
             if id_cruce in avisos_map:
-                num_cont_raw = clean(ve_row[2], 20)
+                num_cont_raw = clean(ve_row[2], 30)
                 num_cont_norm = num_cont_raw.replace(' ', '').replace('-', '').upper()
+
+                candados = []
+                for val in ve_row[3:13]:
+                    c_clean = clean(val, 21)
+                    if c_clean:
+                        candados.append(c_clean)
+                candado_primero = candados[0] if candados else ''
+
                 avisos_map[id_cruce]["contenedores"].append({
                     "cons_cont": int(ve_row[1]) if ve_row[1] is not None else 0,
                     "num_cont": num_cont_norm,
-                    "candado": clean(ve_row[3], 64),
+                    "candado": candado_primero,
+                    "candados": candados,
                 })
 
     return list(avisos_map.values())

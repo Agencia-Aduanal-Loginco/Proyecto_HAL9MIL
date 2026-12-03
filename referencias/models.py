@@ -1,6 +1,9 @@
+import datetime
+
 from django.contrib.auth.models import User
 from decimal import Decimal
 from django.db import models
+from django.utils import timezone
 
 
 PATENTE_PREFIJO = {
@@ -172,9 +175,8 @@ class Doda(models.Model):
     terminal_nombre = models.CharField(max_length=70, blank=True) # SAAIC_REFIS.NOM_REFI
     fecha_doda     = models.DateTimeField(null=True, blank=True)  # FEC_DODAE
     fecha_baja     = models.DateTimeField(null=True, blank=True)  # FEC_BAJA
-    baj_doda       = models.CharField(max_length=34, blank=True, db_index=True)
-    # NUM_DODA (folio) del DODA que este reemplaza — SAAIO_DODA.BAJ_DODA.
-    # Vacío = DODA original, no es reemplazo de ninguno.
+    baj_doda       = models.CharField(max_length=40, blank=True, db_index=True)
+    # SAAIO_DODA.BAJ_DODA: CASA copia aquí el NUM_DODA del propio registro al darlo de baja. Vacío = DODA vigente.
     notificado_en  = models.DateTimeField(null=True, blank=True)
     modulacion_enviada_en = models.DateTimeField(null=True, blank=True)
     created_at     = models.DateTimeField(auto_now_add=True)
@@ -185,6 +187,10 @@ class Doda(models.Model):
 
     def __str__(self):
         return self.num_doda or str(self.id_doda)
+
+    @property
+    def dado_de_baja(self):
+        return bool(self.fecha_baja or self.baj_doda)
 
 
 class DodaReferencia(models.Model):
@@ -234,6 +240,7 @@ class AvisoCruce(models.Model):
     patente = models.CharField(max_length=10, db_index=True)
     fecha_emision = models.DateTimeField(null=True, blank=True)
     fecha_vigencia = models.DateTimeField(null=True, blank=True)
+    fecha_baja = models.DateTimeField(null=True, blank=True)
     tag_cruce = models.CharField(max_length=64, blank=True)
     gafete = models.CharField(max_length=64, blank=True)
     num_placa = models.CharField(max_length=32, blank=True)
@@ -245,6 +252,44 @@ class AvisoCruce(models.Model):
 
     def __str__(self):
         return f'{self.acuse_avc} (Patente {self.patente})'
+
+    @property
+    def cancelado(self):
+        return self.fecha_baja is not None
+
+    def fin_vigencia(self):
+        """Último instante en que el AVC es válido, o None si no hay vigencia.
+
+        CASA guarda SAAIO_CRUCE.FEC_VIGAVC sin hora (00:00:00). En ese caso
+        el AVC vale todo ese día en hora local (settings.TIME_ZONE). Si algún
+        día trae hora real, vale hasta esa hora.
+        """
+        if not self.fecha_vigencia:
+            return None
+        local = timezone.localtime(self.fecha_vigencia)
+        if local.time() == datetime.time.min:
+            return local.replace(hour=23, minute=59, second=59, microsecond=999999)
+        return self.fecha_vigencia
+
+    def estado_vigencia(self, ahora=None):
+        """'CANCELADO', 'SIN_FECHA', 'VIGENTE', 'VENCE_HOY' o 'VENCIDO'."""
+        if self.cancelado:
+            return 'CANCELADO'
+        fin = self.fin_vigencia()
+        if fin is None:
+            return 'SIN_FECHA'
+        ahora = ahora or timezone.now()
+        if fin < ahora:
+            return 'VENCIDO'
+        if timezone.localtime(fin).date() == timezone.localtime(ahora).date():
+            return 'VENCE_HOY'
+        return 'VIGENTE'
+
+    def esta_vigente(self, ahora=None):
+        """Vigente o sin fecha de vigencia (mismo criterio que el expediente)."""
+        if self.cancelado:
+            return False
+        return self.estado_vigencia(ahora) != 'VENCIDO'
 
 
 class AvisoCruceReferencia(models.Model):
@@ -269,6 +314,7 @@ class AvisoCruceContenedor(models.Model):
     cons_cont = models.IntegerField()
     num_cont = models.CharField(max_length=32, db_index=True)
     candado = models.CharField(max_length=64, blank=True)
+    candados = models.JSONField(default=list, blank=True)
     contenedor = models.ForeignKey(Contenedor, on_delete=models.SET_NULL, null=True, blank=True, related_name='avisos_cruce')
 
     class Meta:

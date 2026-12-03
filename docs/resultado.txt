@@ -1,0 +1,118 @@
+
+--- SAAIO_DODA ---
+  ID_DODA              INTEGER         largo=None prec=0 escala=0 NOT NULL
+  NUM_DODA             VARCHAR         largo=34 prec=None escala=0 NULL
+  NUM_OPER             VARCHAR         largo=40 prec=None escala=0 NULL
+  ADU_DESP             VARCHAR         largo=3 prec=None escala=0 NULL
+  PAT_AGEN             VARCHAR         largo=4 prec=None escala=0 NULL   <-- revisar
+  TAR_FAST             VARCHAR         largo=50 prec=None escala=0 NULL
+  CERT_SAT             VARCHAR         largo=30 prec=None escala=0 NULL
+  SAT_SELLO            VARCHAR         largo=250 prec=None escala=0 NULL
+  SAT_SELLO2           VARCHAR         largo=250 prec=None escala=0 NULL
+  CAD_ORSAT            VARCHAR         largo=250 prec=None escala=0 NULL
+  CVE_REPR             VARCHAR         largo=2 prec=None escala=0 NULL
+  CERT_REPR            VARCHAR         largo=20 prec=None escala=0 NULL
+  FIR_DIGT             VARCHAR         largo=250 prec=None escala=0 NULL
+  FIR_DIGT2            VARCHAR         largo=250 prec=None escala=0 NULL
+  FEC_DODAE            TIMESTAMP       largo=None prec=None escala=0 NULL
+  FEC_DODAR            TIMESTAMP       largo=None prec=None escala=0 NULL
+  FEC_BAJA             TIMESTAMP       largo=None prec=None escala=0 NULL   <-- revisar
+  CVEIDE_TRA           VARCHAR         largo=25 prec=None escala=0 NULL
+  CVE_CAAT             VARCHAR         largo=6 prec=None escala=0 NULL
+  BAJ_DODA             VARCHAR         largo=40 prec=None escala=0 NULL   <-- revisar
+  BAJ_SELLO            VARCHAR         largo=250 prec=None escala=0 NULL   <-- revisar
+  BAJ_SELLO2           VARCHAR         largo=250 prec=None escala=0 NULL   <-- revisar
+  OBS_LOC              BLOB            largo=None prec=None escala=0 NULL
+  CVE_CAPT             VARCHAR         largo=8 prec=None escala=0 NULL
+  TIP_DODA             VARCHAR         largo=1 prec=None escala=0 NULL
+  GAF_UNI              VARCHAR         largo=24 prec=None escala=0 NULL
+  filas: 185
+
+--- SAAIO_DODADO ---
+  ID_DODA              INTEGER         largo=None prec=0 escala=0 NOT NULL
+  CONS_ID              INTEGER         largo=None prec=0 escala=0 NOT NULL
+  NUM_REFE             VARCHAR         largo=15 prec=None escala=0 NULL
+  CONS_FACT            INTEGER         largo=None prec=0 escala=0 NULL
+  NUM_REM              INTEGER         largo=None prec=0 escala=0 NULL
+  DTA_NIU              DOUBLE          largo=None prec=None escala=-2 NULL
+  TOT_USDDIF           DOUBLE          largo=None prec=None escala=-2 NULL
+  TOT_USD              DOUBLE          largo=None prec=None escala=-2 NULL
+  UNI_FACT             VARCHAR         largo=2 prec=None escala=0 NULL
+  CAN_FACT             DOUBLE          largo=None prec=None escala=-2 NULL
+  PED_AMER             VARCHAR         largo=30 prec=None escala=0 NULL
+  TOT_AMER             DOUBLE          largo=None prec=None escala=-2 NULL
+  ART_ICU7             CHAR            largo=1 prec=None escala=0 NULL
+  E_DOCUMENT           VARCHAR         largo=30 prec=None escala=0 NULL
+  filas: 211
+
+--- SAAIO_CRUCE ---
+  ID_CRUCE             INTEGER         largo=None prec=0 escala=0 NOT NULL
+  ACUSE_AVC            VARCHAR         largo=24 prec=None escala=0 NULL
+  FEC_EMIAVC           TIMESTAMP       largo=None prec=None escala=0 NULL
+  FEC_VIGAVC           TIMESTAMP       largo=None prec=None escala=0 NULL
+  FEC_CRUCE            TIMESTAMP       largo=None prec=None escala=0 NULL
+  FIRMA_AVC1           VARCHAR         largo=250 prec=None escala=0 NULL
+  FIRMA_AVC2           VARCHAR         largo=250 prec=None escala=0 NULL
+  ADU_DESP             VARCHAR         largo=3 prec=None escala=0 NULL
+  IMP_EXPO             CHAR            largo=1 prec=None escala=0 NULL
+  MODO_CRUCE           INTEGER         largo=None prec=0 escala=0 NULL
+  TAG_CRUCE            VARCHAR         largo=24 prec=None escala=0 NULL
+  GAF_CRUCE            VARCHAR         largo=24 prec=None escala=0 NULL
+  DOCU_CRUCE           INTEGER         largo=None prec=0 escala=0 NULL
+  FAST_CRUCE           VARCHAR         largo=50 prec=None escala=0 NULL
+  PAT_AGEN             VARCHAR         largo=4 prec=None escala=0 NULL   <-- revisar
+  DAT_ADIC             BLOB            largo=None prec=None escala=0 NULL
+  PAT_AGEN2            VARCHAR         largo=4 prec=None escala=0 NULL
+  PAT_AGEN3            VARCHAR         largo=4 prec=None escala=0 NULL
+  ADU_INIC             VARCHAR         largo=3 prec=None escala=0 NULL
+  ACUSE_AVCINI         VARCHAR         largo=24 prec=None escala=0 NULL
+  FOL_15               VARCHAR         largo=50 prec=None escala=0 NULL
+  MER_151              VARCHAR         largo=250 prec=None escala=0 NULL
+  MER_152              VARCHAR         largo=250 prec=None escala=0 NULL
+  NOM_15               VARCHAR         largo=250 prec=None escala=0 NULL
+  APEP_15              VARCHAR         largo=250 prec=None escala=0 NULL
+  APEM_15              VARCHAR         largo=250 prec=None escala=0 NULL
+  OTR_15               VARCHAR         largo=250 prec=None escala=0 NULL
+  FOL_OTRO             VARCHAR         largo=50 prec=None escala=0 NULL
+  NUM_ATA              VARCHAR         largo=50 prec=None escala=0 NULL
+  PAI_ATA              VARCHAR         largo=3 prec=None escala=0 NULL
+  CVE_CAPT             VARCHAR         largo=8 prec=None escala=0 NULL
+  CVE_REPR             VARCHAR         largo=2 prec=None escala=0 NULL
+  FEC_BAJA             TIMESTAMP       largo=None prec=None escala=0 NULL   <-- revisar
+  BAJ_SELLO            VARCHAR         largo=250 prec=None escala=0 NULL   <-- revisar
+  BAJ_SELLO2           VARCHAR         largo=250 prec=None escala=0 NULL   <-- revisar
+  NUM_PLACA            VARCHAR         largo=30 prec=None escala=0 NULL
+  filas: 13
+
+--- SAAIO_CRUCED ---
+  ID_CRUCE             INTEGER         largo=None prec=0 escala=0 NOT NULL
+  CONS_ID              INTEGER         largo=None prec=0 escala=0 NOT NULL
+  TIP_PEDI             CHAR            largo=1 prec=None escala=0 NULL
+  NUM_REFE             VARCHAR         largo=15 prec=None escala=0 NULL
+  NUM_PEDI             VARCHAR         largo=30 prec=None escala=0 NULL
+  NUM_REME             INTEGER         largo=None prec=0 escala=0 NULL
+  NUM_FACT             VARCHAR         largo=36 prec=None escala=0 NULL
+  TIPO_PREVIO          CHAR            largo=1 prec=None escala=0 NULL
+  FOL_AVISOELEC        VARCHAR         largo=8 prec=None escala=0 NULL
+  RFC_AVC              VARCHAR         largo=13 prec=None escala=0 NULL
+  PAT_CRUCE            VARCHAR         largo=4 prec=None escala=0 NULL
+  VAL_DLLS             DOUBLE          largo=None prec=None escala=-3 NULL
+  CAN_FACT             DOUBLE          largo=None prec=None escala=-3 NULL
+  PES_BRUT             DOUBLE          largo=None prec=None escala=-3 NULL
+  filas: 11
+
+--- SAAIO_CRUCEDVE ---
+  ID_CRUCE             INTEGER         largo=None prec=0 escala=0 NOT NULL
+  CONS_CONT            INTEGER         largo=None prec=0 escala=0 NOT NULL
+  NUM_CONT             VARCHAR         largo=30 prec=None escala=0 NULL
+  NUM_CAN1             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN2             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN3             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN4             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN5             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN6             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN7             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN8             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN9             VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  NUM_CAN10            VARCHAR         largo=21 prec=None escala=0 NULL   <-- revisar
+  filas: 15

@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .glosa_data import analyze_notas
-from .models import CuentaGastos, GlosaRegistro, Referencia
+from .models import AvisoCruce, CuentaGastos, Doda, GlosaRegistro, Referencia
 from glosa.models import DocumentoReferencia
 from .predictor import predecir_pago
 
@@ -354,6 +354,73 @@ def _riesgo_glosa_cliente(nombre_cliente):
     return {'total': total, 'con_glosa': con_glosa, 'pct': pct, 'nivel': nivel}
 
 
+ESTADOS_AVC_VALIDOS = ('VIGENTE', 'VENCE_HOY', 'SIN_FECHA')
+
+
+def _avisos_cruce_y_dodas(ref, ahora=None):
+    """AVC y DODA ligados a la referencia, con el estado de vigencia de cada AVC.
+
+    Se busca por num_refe (no por FK) porque el AVC o el DODA pueden haberse
+    sincronizado antes de que existiera la Referencia en Django.
+
+    avc_resumen: estado del mejor AVC de la referencia para el encabezado.
+    Si hay alguno válido (ni vencido ni cancelado) se toma el más reciente de
+    ellos; si no, el más reciente de todos ('VENCIDO' o 'CANCELADO'); si no hay
+    AVC, None.
+    """
+    ahora = ahora or timezone.now()
+    avisos = (
+        AvisoCruce.objects
+        .filter(referencias_amparadas__num_refe=ref.num_refe)
+        .distinct()
+        .prefetch_related('contenedores_listados')
+        .order_by('-fecha_emision', '-id_cruce')
+    )
+    avisos_cruce = [
+        {
+            'aviso': a,
+            'estado': a.estado_vigencia(ahora),
+            'fin_vigencia': a.fin_vigencia(),
+            'contenedores': list(a.contenedores_listados.all()),
+        }
+        for a in avisos
+    ]
+
+    avc_resumen = None
+    if avisos_cruce:
+        validos = [x for x in avisos_cruce if x['estado'] in ESTADOS_AVC_VALIDOS]
+        # Sin AVC válido: el más reciente, que trae 'VENCIDO' o 'CANCELADO'.
+        avc_resumen = validos[0] if validos else avisos_cruce[0]
+
+    # El agente normaliza NUM_CONT del AVC (sin espacios ni guiones, mayúsculas)
+    # pero no el de SAAIO_CONTEN; se comparan ambos normalizados.
+    def _norm(num_cont):
+        return (num_cont or '').replace(' ', '').replace('-', '').upper()
+
+    conts_con_avc = {
+        _norm(c.num_cont)
+        for x in avisos_cruce if x['estado'] in ESTADOS_AVC_VALIDOS
+        for c in x['contenedores']
+    }
+    conts_sin_avc_vigente = (
+        [c.num_cont for c in ref.contenedores.all() if _norm(c.num_cont) not in conts_con_avc]
+        if avisos_cruce else []
+    )
+
+    dodas = (
+        Doda.objects
+        .filter(referencias_doda__num_refe=ref.num_refe)
+        .distinct()
+        .order_by('-fecha_doda', '-id_doda')
+    )
+    return {
+        'avisos_cruce': avisos_cruce,
+        'avc_resumen': avc_resumen,
+        'conts_sin_avc_vigente': conts_sin_avc_vigente,
+        'dodas': list(dodas),
+    }
+
+
 @login_required
 def detalle(request, num_refe):
     ref = get_object_or_404(
@@ -389,7 +456,10 @@ def detalle(request, num_refe):
     glosa_ia_docs = ref.documentos_glosa.filter(activo=True).count()
     glosa_ia_resultado = GlosaAutomaticaResultado.objects.filter(referencia=ref).first()
 
+    cruce = _avisos_cruce_y_dodas(ref)
+
     return render(request, 'referencias/detalle.html', {
+        **cruce,
         'ref': ref,
         'cuenta_gastos': cuenta_gastos,
         'riesgo_glosa': _riesgo_glosa_cliente(ref.nombre_cliente),

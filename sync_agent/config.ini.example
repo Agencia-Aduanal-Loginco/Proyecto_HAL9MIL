@@ -44,10 +44,16 @@ chunk_size      = 500
 # Máximo de DODAs por lote enviado a Django. Los DODAs se mandan en tandas
 # separadas de las de referencias (después de que todas las referencias del
 # run ya fueron confirmadas). El agente solo envía DODAs nuevos o
-# modificados desde el último sync (nuevos, recién dados de baja, o
-# reemplazados vía BAJ_DODA); en la PRIMERA sincronización de una patente
-# o con --full-sync se envían todos los DODAs activos vigentes y ahí sí
-# puede haber miles — un valor chico evita que Django tarde demasiado por
-# lote (genera PDF + correo + webhook por cada DODA nuevo, salvo que sea
-# la primera sync — ver no_notificar en sync_agent.py).
+# modificados desde el último sync (nuevos o recién dados de baja); en la
+# PRIMERA sincronización de una patente o con --full-sync se envían todos
+# los DODAs activos más los dados de baja recientemente (ver
+# dias_bajas_full_sync) y ahí sí puede haber miles. Un valor chico evita
+# que Django tarde demasiado por lote (genera PDF + correo + webhook por
+# cada DODA nuevo, salvo que sea la primera sync; ver no_notificar en
+# sync_agent.py).
 doda_chunk_size = 100
+# Máximo de avisos de cruce (AVC) por lote enviado a Django
+avc_chunk_size  = 100
+# Con --full-sync también se envían los DODAs y AVC dados de baja en los
+# últimos N días, para corregir bajas que no llegaron en una sync incremental.
+dias_bajas_full_sync = 90

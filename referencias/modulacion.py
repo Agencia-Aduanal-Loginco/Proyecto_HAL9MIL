@@ -218,6 +218,7 @@ def _push_bitacorakasu(doda, envio):
             'tag_cruce': tag_cruce,
             'gafete_operador': gafete_operador,
             'candado': candado,
+            'candados': aviso_cont.candados if aviso_cont else [],
             'idempotency_key': idempotency_key,
         }
         try:

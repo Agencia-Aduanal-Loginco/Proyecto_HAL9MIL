@@ -274,20 +274,18 @@ class FetchDodasIncrementalTests(unittest.TestCase):
         sa.fetch_dodas(cur, since_dt=None)
         self.assertIn('FEC_BAJA IS NULL', cur.last_sql)
         self.assertNotIn('FEC_DODAE >=', cur.last_sql)
-        self.assertEqual(cur.last_params, (sa.CVE_CAAT_KASU,))
+        self.assertEqual(len(cur.last_params), 2)
 
-    def test_incremental_arma_where_con_tres_condiciones_or_y_cinco_params(self):
+    def test_incremental_arma_where_sin_subconsulta(self):
         cur = _FakeCursor([self._row()])
         since = _dt.datetime(2026, 8, 31, 16, 33, 46)
         sa.fetch_dodas(cur, since_dt=since)
         self.assertIn('FEC_DODAE >=', cur.last_sql)
         self.assertIn('FEC_BAJA  >=', cur.last_sql)
-        self.assertIn('BAJ_DODA', cur.last_sql)
-        self.assertNotIn('FEC_BAJA IS NULL', cur.last_sql)
+        self.assertNotIn('n.BAJ_DODA', cur.last_sql)
         self.assertEqual(
             cur.last_params,
-            (sa.CVE_CAAT_KASU, '2026-08-31 16:33:46', '2026-08-31 16:33:46',
-             sa.CVE_CAAT_KASU, '2026-08-31 16:33:46'),
+            (sa.CVE_CAAT_KASU, '2026-08-31 16:33:46', '2026-08-31 16:33:46'),
         )
 
     def test_dict_resultante_incluye_baj_doda(self):
@@ -329,8 +327,8 @@ class FetchAvisosCruceTests(unittest.TestCase):
     def test_fetch_avisos_cruce_full_sync_y_normalizacion(self):
         # 3 consultas: cruce, cruced, crucedve
         cur = _MultiQueryFakeCursor([
-            # 1. SAAIO_CRUCE
-            [(56820, 'AVC510408202200000056820', '1627', None, None, 'TAG1', 'GAF1', 'PLACA1')],
+            # 1. SAAIO_CRUCE (ID_CRUCE, ACUSE_AVC, PAT_AGEN, FEC_EMIAVC, FEC_VIGAVC, FEC_BAJA, TAG_CRUCE, GAF_CRUCE, NUM_PLACA)
+            [(56820, 'AVC510408202200000056820', '1627', None, None, None, 'TAG1', 'GAF1', 'PLACA1')],
             # 2. SAAIO_CRUCED
             [(56820, 1, 'LCLF0353/26', '6001234', 'ABC010101XYZ')],
             # 3. SAAIO_CRUCEDVE (con espacios y guiones en num_cont)
@@ -351,7 +349,7 @@ class FetchAvisosCruceTests(unittest.TestCase):
         self.assertEqual(aviso['contenedores'][0]['num_cont'], 'MSCU1234567')  # Normalizado
         self.assertEqual(aviso['contenedores'][0]['candado'], 'SL998877')
         self.assertIn('FEC_VIGAVC >= ?', cur.executed_queries[0][0])
-        self.assertEqual(len(cur.executed_queries[0][1]), 1)
+        self.assertEqual(len(cur.executed_queries[0][1]), 2)
 
     def test_fetch_avisos_cruce_incremental(self):
         cur = _MultiQueryFakeCursor([[], [], []])
@@ -359,7 +357,22 @@ class FetchAvisosCruceTests(unittest.TestCase):
         res = sa.fetch_avisos_cruce(cur, since_dt=since)
         self.assertEqual(res, [])
         self.assertIn('FEC_EMIAVC >= ?', cur.executed_queries[0][0])
-        self.assertEqual(cur.executed_queries[0][1], (since,))
+        self.assertEqual(len(cur.executed_queries[0][1]), 2)
+
+    def test_fetch_avisos_cruce_candados_multiples(self):
+        cur = _MultiQueryFakeCursor([
+            # 1. SAAIO_CRUCE (incluyendo FEC_BAJA)
+            [(56821, 'AVC5104', '1627', None, None, None, 'TAG1', 'GAF1', 'PLACA1')],
+            # 2. SAAIO_CRUCED
+            [(56821, 1, 'LCLF0353/26', '6001234', 'ABC010101XYZ')],
+            # 3. SAAIO_CRUCEDVE (NUM_CAN1 a NUM_CAN10)
+            [(56821, 1, 'MSCU0000001', 'C1', None, 'C3', None, None, None, None, None, None, None)],
+        ])
+        res = sa.fetch_avisos_cruce(cur, since_dt=None)
+        self.assertEqual(len(res), 1)
+        cont = res[0]['contenedores'][0]
+        self.assertEqual(cont['candado'], 'C1')
+        self.assertEqual(cont['candados'], ['C1', 'C3'])
 
 
 if __name__ == '__main__':

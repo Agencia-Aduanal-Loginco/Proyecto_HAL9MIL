@@ -318,7 +318,7 @@ def _upsert_dodas(dodas, stats, error_msgs):
                 'terminal_nombre': str(item.get('terminal_nombre', ''))[:70],
                 'fecha_doda':      _parse_dt(item.get('fecha_doda')),
                 'fecha_baja':      _parse_dt(item.get('fecha_baja')),
-                'baj_doda':        str(item.get('baj_doda', ''))[:34],
+                'baj_doda':        str(item.get('baj_doda', ''))[:40],
             }
             doda, created = Doda.objects.update_or_create(
                 id_doda=id_doda,
@@ -326,11 +326,8 @@ def _upsert_dodas(dodas, stats, error_msgs):
             )
             if created:
                 if defaults['baj_doda'] or defaults['fecha_baja']:
-                    # DODA de reemplazo (trae BAJ_DODA) o de baja (trae
-                    # FEC_BAJA): nunca dispara correo/PDF/webhook de
-                    # modulación. Se marca como ya atendido para que ni
-                    # procesar_dodas_nuevas ni reintentar_modulacion lo
-                    # levanten después.
+                    # DODA que llega ya dado de baja: nunca dispara correo/PDF/webhook
+                    # de modulación. Se marca como ya atendido.
                     ahora = timezone.now()
                     doda.notificado_en = ahora
                     doda.modulacion_enviada_en = ahora
@@ -396,6 +393,7 @@ def _upsert_avisos_cruce(avisos_cruce, stats, error_msgs):
                 'patente': str(item.get('patente', ''))[:10],
                 'fecha_emision': _parse_dt(item.get('fecha_emision')),
                 'fecha_vigencia': _parse_dt(item.get('fecha_vigencia')),
+                'fecha_baja': _parse_dt(item.get('fecha_baja')),
                 'tag_cruce': str(item.get('tag', item.get('tag_cruce', '')))[:64],
                 'gafete': str(item.get('gafete', ''))[:64],
                 'num_placa': str(item.get('placa', item.get('num_placa', '')))[:32],
@@ -430,6 +428,10 @@ def _upsert_avisos_cruce(avisos_cruce, stats, error_msgs):
                     continue
                 num_cont = str(cont_item.get('num_cont', '')).strip()[:32]
                 candado = str(cont_item.get('candado', cont_item.get('num_can1', '')))[:64]
+                candados = cont_item.get('candados') or []
+                if not isinstance(candados, list):
+                    candados = [str(candados)]
+                candados = [str(x).strip()[:21] for x in candados if str(x).strip()]
                 ref_ids = AvisoCruceReferencia.objects.filter(aviso=aviso, referencia__isnull=False).values_list('referencia_id', flat=True)
                 contenedor_obj = Contenedor.objects.filter(num_cont=num_cont, referencia_id__in=ref_ids).first()
                 if not contenedor_obj:
@@ -440,6 +442,7 @@ def _upsert_avisos_cruce(avisos_cruce, stats, error_msgs):
                     cons_cont=int(cons_cont),
                     num_cont=num_cont,
                     candado=candado,
+                    candados=candados,
                     contenedor=contenedor_obj,
                 )
         except Exception as e:
@@ -483,7 +486,8 @@ def _recalcular_expedientes(num_refes=None):
 
         candidatos = AvisoCruceContenedor.objects.filter(
             num_cont=num_cont,
-            aviso__referencias_amparadas__num_refe=num_refe
+            aviso__referencias_amparadas__num_refe=num_refe,
+            aviso__fecha_baja__isnull=True
         ).select_related('aviso').distinct()
 
         aviso_cont_obj = None
@@ -493,11 +497,10 @@ def _recalcular_expedientes(num_refes=None):
             vigentes = []
             vencidos = []
             for ac in candidatos:
-                aviso = ac.aviso
-                if aviso.fecha_vigencia and aviso.fecha_vigencia < now:
-                    vencidos.append(ac)
-                else:
+                if ac.aviso.esta_vigente(now):
                     vigentes.append(ac)
+                else:
+                    vencidos.append(ac)
 
             if vigentes:
                 vigentes.sort(key=lambda x: (x.aviso.fecha_emision or timezone.datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
