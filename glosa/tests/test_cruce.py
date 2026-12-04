@@ -10,7 +10,7 @@ class GlosaCruceEngineTest(TestCase):
             num_refe="LCRR3940/26",
             patente="1656",
             num_pedimento="263737706703661",
-            peso_bruto=Decimal("24.500"),  # toneladas (CTRAO_EMBAR)
+            peso_bruto=Decimal("24500.000"),  # kg (SAAIO_PEDIME.PES_BRUT)
         )
 
     def test_preforma_choice_exists(self):
@@ -63,7 +63,7 @@ class GlosaCruceEngineTest(TestCase):
         self.assertEqual(regla_cont['estado'], 'ERROR_LECTURA')
 
     def test_peso_casa_toneladas_contra_bl(self):
-        # Sin pre-forma, el respaldo CASA usa ref.peso_kg (24.5 t = 24500 kg).
+        # Sin pre-forma, el respaldo CASA usa ref.peso_kg (24500 kg).
         DocumentoReferencia.objects.create(
             referencia=self.ref, tipo_documento='BL', datos_extraidos={'peso_bruto_kg': '24500'},
         )

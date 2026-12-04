@@ -358,7 +358,7 @@ class EnvioModulacionLinksCompletarTests(TestCase):
 # procesar_dodas_nuevas — helpers de fixture
 # ─────────────────────────────────────────────────────────────────────────────
 def _referencia(num_refe='LCRR0100/26', cliente='ACME SA', pedimento='26 1656 1234567',
-                peso=Decimal('12.500')):
+                peso=Decimal('12500.000')):
     return Referencia.objects.create(
         num_refe=num_refe, patente='1656', prefijo='LCRR',
         nombre_cliente=cliente, num_pedimento=pedimento, peso_bruto=peso,
@@ -449,6 +449,7 @@ class ProcesarDodasNuevasTests(TestCase):
             self.assertEqual(p['clave_expediente'], clave_exp)
             self.assertEqual(p['estado_documental'], 'FALTA_AVC')
             self.assertEqual(p['peso_kg'], 12500)
+            self.assertEqual(p['peso_toneladas'], '12.500')
             self.assertEqual(p['placa'], '')
             self.assertEqual(p['tag_cruce'], '')
             self.assertEqual(p['gafete_operador'], '')

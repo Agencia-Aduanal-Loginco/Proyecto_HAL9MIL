@@ -198,7 +198,7 @@ def _push_bitacorakasu(doda, envio):
             # registro sí entre y el personal de Kasu lo detecte y
             # verifique el dato manualmente.
             'peso_toneladas': (
-                str(referencia.peso_bruto) if referencia.peso_bruto is not None else '0'
+                str(referencia.peso_ton) if referencia.peso_ton is not None else '0'
             ),
             'peso_kg': int(referencia.peso_kg) if referencia.peso_kg is not None else 0,
             'peso_confirmado': referencia.peso_bruto is not None,

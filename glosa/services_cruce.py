@@ -114,7 +114,7 @@ def ejecutar_cruce(ref):
     le_docs = [d for d in documentos if d.tipo_documento == 'LISTA_EMPAQUE']
     supp_docs = [d for d in documentos if d.tipo_documento in ('CARTA_TECNICA', 'CERTIFICADOS', 'PERMISOS', 'OTROS')]
 
-    # Voz declarada (PREFORMA o CASA como respaldo, usando ref.peso_kg para toneladas -> kg)
+    # Voz declarada (PREFORMA o CASA como respaldo, usando ref.peso_kg, ya en kg)
     declarada_fuente = "PREFORMA" if preforma_doc else "CASA"
     declarada_doc_id = preforma_doc.id if preforma_doc else None
 
