@@ -1,0 +1,221 @@
+{% extends 'base.html' %}
+
+{% block title %}Contenedor {{ vacio.contenedor }} — Vacíos HAL9MIL{% endblock %}
+
+{% block content %}
+<div class="p-6 max-w-5xl mx-auto">
+  <div class="mb-6 flex items-center justify-between">
+    <div>
+      <a href="{% url 'vacios:dashboard' %}" class="text-sm text-sky-600 hover:underline mb-1 inline-block">&larr; Volver al tablero</a>
+      <h1 class="text-2xl font-bold text-slate-900 font-mono">Contenedor: {{ vacio.contenedor }}</h1>
+      <p class="text-sm text-slate-500">Referencia: <a href="{% url 'detalle' vacio.referencia.num_refe %}" class="text-sky-600 font-medium hover:underline">{{ vacio.referencia.num_refe }}</a> — Cliente: {{ vacio.referencia.nombre_cliente }}</p>
+    </div>
+    <div>
+      <span class="inline-flex px-3 py-1.5 rounded-full text-sm font-semibold
+        {% if vacio.estado == 'CERRADA' %}bg-emerald-100 text-emerald-800
+        {% elif vacio.estado == 'TRASLADO_PROGRAMADO' %}bg-blue-100 text-blue-800
+        {% elif vacio.estado == 'PREALTA_CONFIRMADA' %}bg-indigo-100 text-indigo-800
+        {% elif vacio.estado == 'REVISION_REQUERIDA' %}bg-amber-100 text-amber-800
+        {% else %}bg-slate-100 text-slate-700{% endif %}">
+        {{ vacio.get_estado_display }}
+      </span>
+    </div>
+  </div>
+
+  {% if vacio.requiere_revision and vacio.motivos_revision %}
+  <div class="mb-6 p-4 rounded-xl border border-amber-200 bg-amber-50">
+    <h2 class="text-sm font-bold text-amber-800 mb-2">Motivos de revisión</h2>
+    <ul class="list-disc list-inside text-sm text-amber-900 space-y-1">
+      {% for motivo in vacio.motivos_revision %}<li>{{ motivo }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+    <!-- Información General -->
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 md:col-span-2 space-y-4">
+      <h2 class="text-base font-bold text-slate-800 border-b pb-2">Detalles operativos</h2>
+      <div class="grid grid-cols-2 gap-4 text-sm">
+        <div>
+          <p class="text-slate-400 text-xs">Naviera</p>
+          <p class="font-medium text-slate-800">{{ vacio.naviera.nombre|default:"Sin asignar" }}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Patio de devolución</p>
+          <p class="font-medium text-slate-800">{{ vacio.patio.nombre|default:"Sin asignar" }}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Número de B/L</p>
+          <p class="font-mono font-medium text-slate-800">{{ vacio.bl|default:"-" }}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Folio Pre-alta</p>
+          <p class="font-mono font-medium text-slate-800">{{ vacio.folio|default:"Pendiente" }}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Fecha de arribo</p>
+          <p class="font-medium text-slate-800">{{ vacio.fecha_arribo|date:"d/m/Y"|default:"-" }}
+            {% if vacio.fuente_fecha_inicio %}<span class="text-xs text-slate-400">({{ vacio.get_fuente_fecha_inicio_display }})</span>{% endif %}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Días libres</p>
+          <p class="font-medium text-slate-800">{{ vacio.dias_libres|default:"-" }}
+            {% if vacio.fuente_dias_libres %}<span class="text-xs text-slate-400">({{ vacio.get_fuente_dias_libres_display }})</span>{% endif %}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">Fecha Límite</p>
+          <p class="font-medium text-slate-800">{{ vacio.fecha_limite|date:"d/m/Y"|default:"-" }}</p>
+        </div>
+        <div>
+          <p class="text-slate-400 text-xs">EIR Adjunto</p>
+          {% if vacio.eir_archivo %}
+            <a href="{{ vacio.eir_archivo.url }}" target="_blank" class="text-sky-600 hover:underline font-medium">Ver EIR &nearr;</a>
+          {% else %}
+            <p class="text-slate-400">Sin EIR</p>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if puede_operar and editable %}
+      <form method="post" class="pt-4 border-t space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="actualizar_datos">
+        <h3 class="text-xs font-semibold text-slate-600">Completar o corregir datos</h3>
+        <div class="grid grid-cols-2 gap-3 text-sm">
+          <select name="naviera" class="px-3 py-1.5 border border-slate-300 rounded-lg">
+            <option value="">Naviera...</option>
+            {% for nav in navieras %}<option value="{{ nav.id }}" {% if vacio.naviera_id == nav.id %}selected{% endif %}>{{ nav.nombre }}</option>{% endfor %}
+          </select>
+          <select name="patio" class="px-3 py-1.5 border border-slate-300 rounded-lg">
+            <option value="">Patio...</option>
+            {% for p in patios %}<option value="{{ p.id }}" {% if vacio.patio_id == p.id %}selected{% endif %}>{{ p.nombre }}</option>{% endfor %}
+          </select>
+          <input type="text" name="bl" value="{{ vacio.bl }}" placeholder="B/L" class="px-3 py-1.5 border border-slate-300 rounded-lg font-mono">
+          <input type="number" name="dias_libres" min="1" value="{{ vacio.dias_libres|default_if_none:'' }}" placeholder="Días libres" class="px-3 py-1.5 border border-slate-300 rounded-lg">
+          <input type="date" name="fecha_arribo" value="{{ vacio.fecha_arribo|date:'Y-m-d' }}" class="px-3 py-1.5 border border-slate-300 rounded-lg">
+          <button type="submit" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800">Guardar datos</button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+
+    <!-- Acciones de Control / Gateway Manual -->
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-4">
+      <h2 class="text-base font-bold text-slate-800 border-b pb-2">Acciones</h2>
+
+      {% if not puede_operar %}
+        <p class="text-xs text-slate-500">Solo el grupo Vacios puede modificar pre-altas.</p>
+      {% else %}
+
+      {% if vacio.estado == 'SIN_AVISO' or vacio.estado == 'REVISION_REQUERIDA' or vacio.estado == 'LISTA' %}
+        {% if faltantes_lista %}
+        <div class="text-xs text-slate-600">
+          <p class="font-semibold">Para marcar como lista falta:</p>
+          <ul class="list-disc list-inside">{% for f in faltantes_lista %}<li>{{ f }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
+      {% endif %}
+
+      {% if vacio.estado == 'LISTA' or vacio.estado == 'PREALTA_ENVIADA' %}
+      <form method="post" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="capturar_folio">
+        <label class="block text-xs font-semibold text-slate-600">Capturar Folio (Gateway manual)</label>
+        <div class="flex gap-2">
+          <input type="text" name="folio" value="{{ vacio.folio }}" placeholder="Folio pre-alta" required
+                 class="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-sky-500 focus:outline-none">
+          <button type="submit" class="px-3 py-1.5 bg-sky-600 text-white rounded-lg text-xs font-medium hover:bg-sky-700 transition-colors">Guardar</button>
+        </div>
+      </form>
+      {% endif %}
+
+      {% if vacio.estado == 'PREALTA_CONFIRMADA' %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="programar_traslado">
+        <button type="submit" class="w-full py-2 bg-blue-600 text-white rounded-lg text-xs font-medium hover:bg-blue-700 transition-colors">
+          Programar Traslado
+        </button>
+      </form>
+      {% endif %}
+
+      {% if vacio.estado == 'TRASLADO_PROGRAMADO' %}
+      <form method="post" enctype="multipart/form-data" class="space-y-2">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="registrar_entrega">
+        <label class="block text-xs font-semibold text-slate-600">Subir EIR y registrar entrega</label>
+        <input type="file" name="eir_archivo" required class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100">
+        <button type="submit" class="w-full py-2 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 transition-colors">
+          Registrar entrega
+        </button>
+      </form>
+      {% endif %}
+
+      {% if vacio.estado == 'ENTREGADA' %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="cerrar">
+        <button type="submit" class="w-full py-2 bg-emerald-700 text-white rounded-lg text-xs font-medium hover:bg-emerald-800 transition-colors">
+          Cerrar Pre-alta
+        </button>
+      </form>
+      {% endif %}
+
+      {% if transiciones %}
+      <form method="post" class="space-y-2 pt-2 border-t">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="cambiar_estado">
+        <label class="block text-xs font-semibold text-slate-600">Cambiar estado</label>
+        <select name="nuevo_estado" class="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm">
+          {% for code, label in transiciones %}<option value="{{ code }}">{{ label }}</option>{% endfor %}
+        </select>
+        <input type="text" name="detalles" placeholder="Motivo (obligatorio para revisión o cancelación)"
+               class="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm">
+        <button type="submit" class="w-full py-2 bg-slate-600 text-white rounded-lg text-xs font-medium hover:bg-slate-700 transition-colors">
+          Aplicar
+        </button>
+      </form>
+      {% else %}
+        <p class="text-xs text-slate-500">Pre-alta en estado final.</p>
+      {% endif %}
+
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Bitácora de Eventos -->
+  <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <h2 class="text-base font-bold text-slate-800 mb-4">Bitácora inmutable de eventos</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead>
+          <tr class="border-b text-xs text-slate-400 uppercase">
+            <th class="pb-2">Fecha</th>
+            <th class="pb-2">Transición</th>
+            <th class="pb-2">Fuente / Usuario</th>
+            <th class="pb-2">Detalles</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for ev in eventos %}
+          <tr>
+            <td class="py-3 text-slate-500 text-xs font-mono">{{ ev.creado_en|date:"d/m/Y H:i" }}</td>
+            <td class="py-3 font-medium text-slate-800">
+              <span class="text-slate-400">{{ ev.estado_anterior|default:"INICIO" }}</span> &rarr; <span class="text-sky-600">{{ ev.estado_nuevo }}</span>
+            </td>
+            <td class="py-3 text-slate-600 text-xs">
+              {{ ev.fuente }} {% if ev.usuario %}({{ ev.usuario.username }}){% endif %}
+            </td>
+            <td class="py-3 text-slate-600 text-xs">{{ ev.detalles|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="4" class="py-4 text-center text-slate-400 text-sm">Sin eventos registrados.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

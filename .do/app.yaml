@@ -11,8 +11,10 @@ services:
   # Instalar dependencias + compilar archivos estáticos
   build_command: pip install -r requirements.txt && python manage.py collectstatic --noinput
 
-  # Migrar BD y arrancar servidor
-  run_command: python manage.py migrate --noinput && gunicorn hal9mil.wsgi --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+  # Migrar BD y arrancar servidor.
+  # Un solo worker: APScheduler arranca dentro de cada worker de Gunicorn,
+  # con 2 workers cada tarea programada corre dos veces.
+  run_command: python manage.py migrate --noinput && gunicorn hal9mil.wsgi --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
 
   environment_slug: python
   instance_count: 1

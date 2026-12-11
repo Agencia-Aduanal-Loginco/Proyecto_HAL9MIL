@@ -13,4 +13,5 @@ urlpatterns = [
     path('', include('referencias.urls')),
     path('', include('clientes.urls')),
     path('finanzas/', include('finanzas.urls')),
+    path('vacios/', include('vacios.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

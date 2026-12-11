@@ -22,6 +22,9 @@ def start():
     # Evitar doble arranque en el auto-reloader de Django (desarrollo)
     if os.environ.get('RUN_MAIN') == 'true':
         return
+    # Permitir deshabilitar el scheduler vía variable de entorno (para componentes worker dedicados)
+    if os.environ.get('ENABLE_SCHEDULER', 'true').lower() in ('false', '0', 'no'):
+        return
 
     from .jobs import enviar_reporte_semanal, enviar_reporte_mensual
     from finanzas.comisiones import calcular_comisiones_mes_actual
@@ -83,8 +86,20 @@ def start():
         jobstore='default',
     )
 
+    from vacios.jobs import vacios_detectar_sin_aviso
+    scheduler.add_job(
+        vacios_detectar_sin_aviso,
+        trigger='cron',
+        minute=5,
+        id='vacios_detectar_sin_aviso',
+        replace_existing=True,
+        jobstore='default',
+    )
+    # Las alertas de vencimiento, sin EIR y resumen diario son de la Fase 3:
+    # se registran aqui cuando existan en vacios/jobs.py.
+
     try:
         scheduler.start()
-        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min).')
+        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min) + vacíos sin aviso (cada hora, min 5).')
     except Exception as e:
         logger.error(f'Error al iniciar APScheduler: {e}')

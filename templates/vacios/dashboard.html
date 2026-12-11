@@ -1,0 +1,102 @@
+{% extends 'base.html' %}
+
+{% block title %}Control de Vacíos y Pre-altas — HAL9MIL{% endblock %}
+
+{% block content %}
+<div class="p-6 max-w-7xl mx-auto">
+  <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">Control de Vacíos y Pre-altas</h1>
+      <p class="text-sm text-slate-500">Gestión de devolución de contenedores vacíos, folios y EIRs.</p>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <form method="get" class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 mb-6 flex flex-wrap gap-4 items-center">
+    <div class="flex-1 min-w-[240px]">
+      <input type="text" name="q" value="{{ q }}" placeholder="Buscar contenedor, referencia, folio, BL..."
+             class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none">
+    </div>
+    <div>
+      <select name="estado" class="px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none">
+        <option value="">Todos los estados</option>
+        {% for code, label in columnas %}
+          <option value="{{ code }}" {% if estado_filtro == code %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <select name="naviera" class="px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none">
+        <option value="">Todas las navieras</option>
+        {% for nav in navieras %}
+          <option value="{{ nav.id }}" {% if naviera_filtro == nav.id|stringformat:"s" %}selected{% endif %}>{{ nav.nombre }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="flex gap-2">
+      <button type="submit" class="px-4 py-2 bg-sky-600 text-white rounded-lg text-sm font-medium hover:bg-sky-700 transition-colors">Filtrar</button>
+      <a href="{% url 'vacios:dashboard' %}" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors">Limpiar</a>
+    </div>
+  </form>
+
+  <!-- Tabla de Pre-altas -->
+  <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase font-semibold">
+            <th class="p-4">Contenedor</th>
+            <th class="p-4">Referencia</th>
+            <th class="p-4">Naviera / BL</th>
+            <th class="p-4">Estado</th>
+            <th class="p-4">Folio</th>
+            <th class="p-4">Fecha Límite</th>
+            <th class="p-4 text-right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for item in prealtas %}
+          <tr class="hover:bg-slate-50/50 transition-colors">
+            <td class="p-4 font-mono font-medium text-slate-900">{{ item.contenedor }}</td>
+            <td class="p-4">
+              <a href="{% url 'detalle' item.referencia.num_refe %}" class="text-sky-600 hover:underline font-medium">
+                {{ item.referencia.num_refe }}
+              </a>
+              <p class="text-xs text-slate-500">{{ item.referencia.nombre_cliente }}</p>
+            </td>
+            <td class="p-4">
+              <span class="text-slate-800 font-medium">{{ item.naviera.nombre|default:"—" }}</span>
+              <p class="text-xs font-mono text-slate-500">BL: {{ item.bl|default:"—" }}</p>
+            </td>
+            <td class="p-4">
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-semibold
+                {% if item.estado == 'CERRADA' %}bg-emerald-100 text-emerald-800
+                {% elif item.estado == 'TRASLADO_PROGRAMADO' %}bg-blue-100 text-blue-800
+                {% elif item.estado == 'PREALTA_CONFIRMADA' %}bg-indigo-100 text-indigo-800
+                {% elif item.estado == 'REVISION_REQUERIDA' %}bg-amber-100 text-amber-800
+                {% elif item.estado == 'SIN_AVISO' %}bg-slate-100 text-slate-700
+                {% else %}bg-slate-100 text-slate-800{% endif %}">
+                {{ item.get_estado_display }}
+              </span>
+            </td>
+            <td class="p-4 font-mono text-slate-700">{{ item.folio|default:"—" }}</td>
+            <td class="p-4 text-slate-600">
+              {{ item.fecha_limite|date:"d/m/Y"|default:"—" }}
+            </td>
+            <td class="p-4 text-right">
+              <a href="{% url 'vacios:vacio_detalle' item.pk %}" class="inline-flex items-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-sky-50 hover:text-sky-600 transition-colors">
+                Ver detalle
+              </a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="7" class="p-8 text-center text-slate-400">No se encontraron pre-altas de vacíos.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

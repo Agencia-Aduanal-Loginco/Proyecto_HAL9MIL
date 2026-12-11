@@ -402,6 +402,47 @@
 
   </div>
 
+  <!-- Pre-altas de Vacíos -->
+  <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-100">
+    <h2 class="text-slate-700 font-semibold text-sm mb-4 flex items-center justify-between">
+      <span class="flex items-center gap-2">
+        <svg class="w-4 h-4 text-sky-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/>
+        </svg>
+        Pre-altas de Vacíos ({{ prealtas_vacios|length }})
+      </span>
+      <a href="{% url 'vacios:dashboard' %}" class="text-xs text-sky-600 hover:underline">Ver tablero de vacíos &rarr;</a>
+    </h2>
+    {% if prealtas_vacios %}
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for vacio in prealtas_vacios %}
+        <div class="bg-slate-50 rounded-lg p-3 border border-slate-200 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-mono text-xs font-bold text-slate-900">{{ vacio.contenedor }}</span>
+              <span class="inline-flex px-2 py-0.5 rounded text-[10px] font-semibold
+                {% if vacio.estado == 'CERRADA' %}bg-emerald-100 text-emerald-800
+                {% elif vacio.estado == 'TRASLADO_PROGRAMADO' %}bg-blue-100 text-blue-800
+                {% elif vacio.estado == 'PREALTA_CONFIRMADA' %}bg-indigo-100 text-indigo-800
+                {% else %}bg-slate-200 text-slate-700{% endif %}">
+                {{ vacio.get_estado_display }}
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">Naviera: {{ vacio.naviera.nombre|default:"—" }}</p>
+            <p class="text-xs font-mono text-slate-600">Folio: {{ vacio.folio|default:"Pendiente" }}</p>
+          </div>
+          <div class="mt-3 pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+            <span class="text-slate-400">Límite: {{ vacio.fecha_limite|date:"d/m/Y"|default:"—" }}</span>
+            <a href="{% url 'vacios:vacio_detalle' vacio.pk %}" class="text-sky-600 hover:underline font-medium">Gestionar &rarr;</a>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-slate-400 text-xs">Sin pre-altas de vacíos registradas para esta referencia.</p>
+    {% endif %}
+  </div>
+
   <!-- ── Aviso de cruce (AVC) y DODA ─────────────────────────────── -->
   {% if avisos_cruce or dodas %}
   <div id="avisos-cruce" class="bg-white rounded-xl p-5 shadow-sm border

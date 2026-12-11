@@ -457,6 +457,7 @@ def detalle(request, num_refe):
     glosa_ia_resultado = GlosaAutomaticaResultado.objects.filter(referencia=ref).first()
 
     cruce = _avisos_cruce_y_dodas(ref)
+    prealtas_vacios = ref.prealtas_vacios.select_related('naviera', 'patio').all()
 
     return render(request, 'referencias/detalle.html', {
         **cruce,
@@ -469,6 +470,7 @@ def detalle(request, num_refe):
         'necesita_glosa': necesita_glosa,
         'glosa_ia_docs': glosa_ia_docs,
         'glosa_ia_resultado': glosa_ia_resultado,
+        'prealtas_vacios': prealtas_vacios,
     })
 
 

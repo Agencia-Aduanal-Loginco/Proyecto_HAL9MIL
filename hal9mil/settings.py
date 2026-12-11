@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     'whatsapp',
     'clientes',
     'finanzas',
+    'vacios',
 ]
 
 MIDDLEWARE = [
