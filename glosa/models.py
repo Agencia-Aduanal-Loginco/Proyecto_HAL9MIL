@@ -2,6 +2,8 @@ from decimal import Decimal
 from django.db import models
 from django.contrib.auth.models import User
 
+from hal9mil.storage_backends import media_storage
+
 PROCESAMIENTO_PENDIENTE = 'PENDIENTE'
 PROCESAMIENTO_PROCESANDO = 'PROCESANDO'
 PROCESAMIENTO_LISTO = 'LISTO'
@@ -27,7 +29,8 @@ class DocumentoReferencia(models.Model):
         ('OTRO_SIN_ESQUEMA', 'Otro sin esquema'),
     ]
     referencia = models.ForeignKey('referencias.Referencia', on_delete=models.PROTECT, related_name='documentos_glosa')
-    archivo = models.FileField(upload_to='glosa_documentos/')
+    # media_storage: DO Spaces privado (URL firmada) si hay bucket; disco local en dev/tests.
+    archivo = models.FileField(storage=media_storage, upload_to='glosa_documentos/')
     tipo_documento = models.CharField(max_length=30, choices=TIPO_CHOICES, default='OTROS')
     confianza_ia = models.DecimalField(max_digits=5, decimal_places=4, null=True, blank=True)
     datos_extraidos = models.JSONField(default=dict, blank=True)

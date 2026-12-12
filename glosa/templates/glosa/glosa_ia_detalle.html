@@ -510,7 +510,7 @@
             </div>
 
             <div class="flex flex-col items-end gap-2">
-              <a href="{{ doc.archivo.url }}" target="_blank" class="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors">
+              <a href="{% url 'glosa:documento_ver' doc.id %}" target="_blank" class="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors">
                 Ver PDF
               </a>
               {% if not is_aprobado and not doc.en_proceso %}
@@ -530,7 +530,7 @@
               <div class="flex items-center justify-between text-[11px] font-mono bg-slate-50 p-2 rounded border border-slate-200">
                 <div>
                   <span class="font-semibold text-slate-600">Versión anterior:</span>
-                  <a href="{{ ant.archivo.url }}" target="_blank" class="text-sky-600 underline ml-1">{{ ant.archivo.name }}</a>
+                  <a href="{% url 'glosa:documento_ver' ant.id %}" target="_blank" class="text-sky-600 underline ml-1">{{ ant.archivo.name }}</a>
                   {% if ant.motivo_reemplazo %}
                   <p class="text-slate-600 mt-0.5">Motivo: {{ ant.motivo_reemplazo }}</p>
                   {% endif %}

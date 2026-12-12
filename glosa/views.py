@@ -1,3 +1,6 @@
+import logging
+import mimetypes
+import os
 from datetime import datetime
 from decimal import Decimal
 
@@ -5,7 +8,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -33,6 +36,8 @@ from .services_procesamiento import (
     EXTENSIONES_PERMITIDAS, ArchivoInvalido, asincrono, calcular_hash, crear_documento, duplicado_activo,
     programar_procesamiento, validar_archivo,
 )
+
+logger = logging.getLogger(__name__)
 
 MENSAJE_GLOSA_BLOQUEADA = "La glosa tiene visto bueno; un glosador debe reabrirla."
 
@@ -277,6 +282,51 @@ def glosa_documento_reemplazar(request, doc_id):
     if not asincrono():
         _mensaje_extraccion(request, nuevo)
     return _redirect_detalle(num_refe)
+
+
+def _almacenamiento_remoto(storage):
+    """True si el archivo vive en DO Spaces (S3) y no en el disco del servidor."""
+    from storages.backends.s3boto3 import S3Boto3Storage
+    return isinstance(storage, S3Boto3Storage)
+
+
+@login_required
+@require_http_methods(['GET'])
+def glosa_documento_ver(request, doc_id):
+    """
+    Abre un documento del expediente.
+
+    - En Spaces (producción) redirige a una URL firmada generada al momento
+      del clic, así no caduca aunque la página lleve horas abierta.
+    - En disco (desarrollo) lo sirve Django directamente; no depende de que
+      /media/ esté publicado, lo cual solo ocurre con DEBUG=True.
+    - Si el archivo ya no existe, regresa al expediente con un aviso en vez
+      de un 404.
+    """
+    doc = get_object_or_404(DocumentoReferencia.objects.select_related('referencia'), pk=doc_id)
+    archivo = doc.archivo
+    nombre = os.path.basename(archivo.name or '')
+
+    try:
+        existe = bool(archivo) and archivo.storage.exists(archivo.name)
+    except Exception:
+        logger.exception("Glosa IA: no se pudo verificar el archivo %s (doc %s)", archivo.name, doc.pk)
+        existe = False
+
+    if not existe:
+        logger.warning("Glosa IA: archivo no encontrado %s (doc %s)", archivo.name, doc.pk)
+        messages.error(
+            request,
+            f"El archivo {nombre or '(sin nombre)'} ya no está en el almacenamiento. "
+            "Súbelo de nuevo con \"Corregir / Reemplazar\"; los datos ya extraídos se conservan.",
+        )
+        return _redirect_detalle(doc.referencia.num_refe)
+
+    if _almacenamiento_remoto(archivo.storage):
+        return redirect(archivo.url)
+
+    content_type = mimetypes.guess_type(nombre)[0] or 'application/octet-stream'
+    return FileResponse(archivo.open('rb'), content_type=content_type, as_attachment=False, filename=nombre)
 
 
 def nombre_pdf_anotado(num_refe):
