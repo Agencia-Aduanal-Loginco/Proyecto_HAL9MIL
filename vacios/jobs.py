@@ -9,6 +9,7 @@ from referencias.models import Referencia
 
 from .iso6346 import calcular_fecha_limite, normalizar_bl, normalizar_contenedor, owner_code, validar_iso6346
 from .models import ESTADOS_TERMINALES, Naviera, Notificacion, PreAltaEvento, PreAltaVacio
+from .services_gateway import vacios_reconciliar_gateway
 
 logger = logging.getLogger(__name__)
 

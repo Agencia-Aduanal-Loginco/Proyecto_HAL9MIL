@@ -86,7 +86,7 @@ def start():
         jobstore='default',
     )
 
-    from vacios.jobs import vacios_detectar_sin_aviso, vacios_alertas_vencimiento, vacios_resumen_diario
+    from vacios.jobs import vacios_detectar_sin_aviso, vacios_alertas_vencimiento, vacios_resumen_diario, vacios_reconciliar_gateway
     scheduler.add_job(
         vacios_detectar_sin_aviso,
         trigger='cron',
@@ -110,6 +110,14 @@ def start():
         hour=7,
         minute=30,
         id='vacios_resumen_diario',
+        replace_existing=True,
+        jobstore='default',
+    )
+    scheduler.add_job(
+        vacios_reconciliar_gateway,
+        trigger='interval',
+        minutes=30,
+        id='vacios_reconciliar_gateway',
         replace_existing=True,
         jobstore='default',
     )
