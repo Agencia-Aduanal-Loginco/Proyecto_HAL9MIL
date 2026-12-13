@@ -13,6 +13,7 @@ from .estados import (
     transicionar,
     transiciones_permitidas,
 )
+from .metricas import calcular_metricas_vacios
 from .models import Naviera, Patio, PreAltaVacio
 
 
@@ -154,3 +155,12 @@ def vacio_detalle_view(request, pk):
         'patios': Patio.objects.filter(activo=True),
     }
     return render(request, 'vacios/detalle.html', context)
+
+
+@login_required
+def vacios_dashboard_metricas_view(request):
+    metricas = calcular_metricas_vacios()
+    context = {
+        'metricas': metricas,
+    }
+    return render(request, 'vacios/dashboard_metricas.html', context)
