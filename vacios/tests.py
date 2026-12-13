@@ -23,7 +23,7 @@ from .iso6346 import (
     validar_iso6346,
 )
 from .jobs import vacios_detectar_sin_aviso
-from .models import CorreoEntrante, Naviera, Patio, PreAltaEvento, PreAltaVacio
+from .models import CorreoEntrante, Naviera, Notificacion, Patio, PreAltaEvento, PreAltaVacio
 
 HOY = date(2026, 12, 11)
 MEDIA_TMP = tempfile.mkdtemp(prefix='vacios_test_media_')
@@ -357,25 +357,219 @@ class VistasTests(TestCase):
         self.assertEqual(self.pre.estado, 'LISTA')
 
 
+INBOUND = {'VACIOS_INBOUND_USER': 'sendgrid', 'VACIOS_INBOUND_PASS': 'secreto'}
+
+
+def basic_auth(usuario, clave):
+    import base64
+    return 'Basic ' + base64.b64encode(f'{usuario}:{clave}'.encode()).decode()
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TMP)
 class InboundWebhookTests(TestCase):
 
-    def test_inbound_webhook_idempotencia(self):
-        url = reverse('vacios:inbound_webhook')
-        data = {
+    def setUp(self):
+        self.url = reverse('vacios:inbound_webhook')
+        self.data = {
             'from': 'naviera@msc.com',
             'to': 'prealtas@loginco.com.mx',
             'subject': 'Aviso Prealta',
             'text': 'Contenedor MSCU1234560',
-            'headers': 'Message-ID: <unique-msg-id-123@msc.com>'
+            'headers': 'Message-ID: <unique-msg-id-123@msc.com>',
         }
-        response1 = self.client.post(url, data)
-        self.assertEqual(response1.status_code, 200)
-        self.assertEqual(CorreoEntrante.objects.count(), 1)
 
-        # Reenviar el mismo Message-ID (idempotente)
-        response2 = self.client.post(url, data)
-        self.assertEqual(response2.status_code, 200)
+    @override_settings(**INBOUND)
+    def test_idempotente_por_message_id(self):
+        auth = basic_auth('sendgrid', 'secreto')
+        self.assertEqual(self.client.post(self.url, self.data, HTTP_AUTHORIZATION=auth).status_code, 200)
+        self.assertEqual(self.client.post(self.url, self.data, HTTP_AUTHORIZATION=auth).status_code, 200)
         self.assertEqual(CorreoEntrante.objects.count(), 1)
+        self.assertFalse(CorreoEntrante.objects.get().procesado)
+
+    @override_settings(**INBOUND)
+    def test_rechaza_sin_credenciales_o_incorrectas(self):
+        self.assertEqual(self.client.post(self.url, self.data).status_code, 401)
+        resp = self.client.post(self.url, self.data, HTTP_AUTHORIZATION=basic_auth('sendgrid', 'otra'))
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(CorreoEntrante.objects.count(), 0)
+
+    @override_settings(VACIOS_INBOUND_USER='', VACIOS_INBOUND_PASS='')
+    def test_sin_configurar_responde_503(self):
+        resp = self.client.post(self.url, self.data, HTTP_AUTHORIZATION=basic_auth('', ''))
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(CorreoEntrante.objects.count(), 0)
+
+    @override_settings(**INBOUND)
+    def test_guarda_adjuntos_sin_repetir(self):
+        from .models import DocumentoVacio
+        data = dict(self.data,
+                    attachment1=SimpleUploadedFile('a.pdf', b'%PDF-1 mismo'),
+                    attachment2=SimpleUploadedFile('b.pdf', b'%PDF-1 mismo'))
+        self.client.post(self.url, data, HTTP_AUTHORIZATION=basic_auth('sendgrid', 'secreto'))
+        self.assertEqual(DocumentoVacio.objects.count(), 1)
+        self.assertEqual(DocumentoVacio.objects.get().estado_procesamiento, 'PENDIENTE')
+
+
+def prealta_lista(num_refe, contenedor, fecha_limite=date(2026, 12, 7)):
+    return PreAltaVacio.objects.create(
+        referencia=crear_ref(num_refe),
+        contenedor=contenedor,
+        naviera=Naviera.objects.get_or_create(nombre='MSC', code='MSC')[0],
+        patio=Patio.objects.get_or_create(nombre='Patio Esperanza')[0],
+        bl='MEDU1',
+        fecha_arribo=date(2026, 12, 1),
+        dias_libres=7,
+        fecha_limite=fecha_limite,
+        estado='PREALTA_ENVIADA',
+    )
+
+
+class GatewayTests(TestCase):
+
+    def setUp(self):
+        from .services_gateway import vacios_reconciliar_gateway
+        self.reconciliar = vacios_reconciliar_gateway
+        self.pre = prealta_lista('LCRR0500/26', contenedor_valido('MSCU', 500500))
+
+    def respuesta(self, status, json_data=None, text=''):
+        r = mock.MagicMock(status_code=status, text=text)
+        r.json.return_value = json_data or {}
+        return r
+
+    @override_settings(LOGINCO_API_URL='', LOGINCO_API_KEY='')
+    def test_sin_api_no_inventa_folio(self):
+        with mock.patch('vacios.services_gateway.requests.post') as post:
+            self.assertEqual(self.reconciliar(), 0)
+        post.assert_not_called()
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.estado, 'PREALTA_ENVIADA')
+        self.assertEqual(self.pre.folio, '')
+
+    @override_settings(LOGINCO_API_URL='https://api.test', LOGINCO_API_KEY='k')
+    def test_folio_recibido_confirma_con_bitacora_e_idempotency_key(self):
+        with mock.patch('vacios.services_gateway.requests.post',
+                        return_value=self.respuesta(201, {'folio': 'LGC-9'})) as post:
+            self.assertEqual(self.reconciliar(), 1)
+        self.assertTrue(post.call_args.kwargs['headers']['Idempotency-Key'])
+        self.pre.refresh_from_db()
+        self.assertEqual((self.pre.estado, self.pre.folio), ('PREALTA_CONFIRMADA', 'LGC-9'))
+        self.assertTrue(self.pre.eventos.filter(fuente='job_reconciliar', estado_nuevo='PREALTA_CONFIRMADA').exists())
+
+    @override_settings(LOGINCO_API_URL='https://api.test', LOGINCO_API_KEY='k')
+    def test_respuesta_sin_folio_no_confirma(self):
+        with mock.patch('vacios.services_gateway.requests.post', return_value=self.respuesta(200, {})):
+            self.assertEqual(self.reconciliar(), 0)
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.estado, 'PREALTA_ENVIADA')
+
+    @override_settings(LOGINCO_API_URL='https://api.test', LOGINCO_API_KEY='k')
+    def test_rechazo_4xx_manda_a_revision(self):
+        with mock.patch('vacios.services_gateway.requests.post',
+                        return_value=self.respuesta(422, text='B/L no existe')):
+            self.reconciliar()
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
+        self.assertIn('B/L no existe', self.pre.motivos_revision[0])
+
+    @override_settings(LOGINCO_API_URL='https://api.test', LOGINCO_API_KEY='k')
+    def test_error_5xx_se_reintenta_despues(self):
+        with mock.patch('vacios.services_gateway.requests.post', return_value=self.respuesta(503)):
+            self.reconciliar()
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.estado, 'PREALTA_ENVIADA')
+
+
+@override_settings(TWILIO_ACCOUNT_SID='AC1', TWILIO_CONTENT_SID_VACIO_VENCE='HX1',
+                   VACIOS_WHATSAPP_COORDINADORES='+5215511111111,+5215522222222')
+class AlertasTests(TestCase):
+
+    def setUp(self):
+        from .jobs import vacios_alertas_vencimiento
+        self.alertas = vacios_alertas_vencimiento
+        self.mañana = prealta_lista('LCRR0600/26', contenedor_valido('MSCU', 600600), fecha_limite=date(2026, 12, 12))
+        self.lejana = prealta_lista('LCRR0601/26', contenedor_valido('MSCU', 600601), fecha_limite=date(2026, 12, 20))
+
+    def test_envia_solo_lo_que_toca_y_no_duplica(self):
+        with mock.patch('whatsapp.client.send_template', return_value={'sid': 'SM1'}) as enviar:
+            self.assertEqual(self.alertas(hoy=HOY), 2)
+            self.assertEqual(self.alertas(hoy=HOY), 0)
+        self.assertEqual(enviar.call_count, 2)
+        variables = enviar.call_args.args[2]
+        self.assertEqual(variables['1'], self.mañana.contenedor)
+        self.assertEqual(variables['3'], '12/12/2026')
+        self.assertFalse(Notificacion.objects.filter(pre_alta=self.lejana).exists())
+
+    def test_fallo_de_twilio_queda_error_y_se_reintenta(self):
+        with mock.patch('whatsapp.client.send_template', return_value={}):
+            self.assertEqual(self.alertas(hoy=HOY), 0)
+        self.assertEqual(set(Notificacion.objects.values_list('estado', flat=True)), {'ERROR'})
+        with mock.patch('whatsapp.client.send_template', return_value={'sid': 'SM2'}):
+            self.assertEqual(self.alertas(hoy=HOY), 2)
+        self.assertEqual(set(Notificacion.objects.values_list('estado', flat=True)), {'ENVIADO'})
+
+    @override_settings(TWILIO_CONTENT_SID_VACIO_VENCE='')
+    def test_sin_plantilla_queda_pendiente_y_no_se_marca_enviado(self):
+        with mock.patch('whatsapp.client.send_template') as enviar:
+            self.alertas(hoy=HOY)
+        enviar.assert_not_called()
+        self.assertEqual(set(Notificacion.objects.values_list('estado', flat=True)), {'PENDIENTE'})
+
+    @override_settings(VACIOS_WHATSAPP_COORDINADORES='')
+    def test_sin_destinatarios_no_crea_nada(self):
+        self.assertEqual(self.alertas(hoy=HOY), 0)
+        self.assertFalse(Notificacion.objects.exists())
+
+    def test_vencido_y_dia_cero(self):
+        hoy = PreAltaVacio.objects.create(referencia=crear_ref('LCRR0602/26'), contenedor=contenedor_valido('MSCU', 600602),
+                                          fecha_limite=HOY)
+        with mock.patch('whatsapp.client.send_template', return_value={'sid': 'SM3'}):
+            self.alertas(hoy=HOY)
+        self.assertEqual(set(Notificacion.objects.filter(pre_alta=hoy).values_list('tipo', flat=True)), {'T_0'})
+        self.assertEqual(set(Notificacion.objects.filter(pre_alta=self.mañana).values_list('tipo', flat=True)), {'T_1'})
+
+
+class ResumenDiarioTests(TestCase):
+
+    @override_settings(VACIOS_EMAILS_RESUMEN='trafico@loginco.com.mx',
+                       EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_envia_correo_una_vez_por_dia(self):
+        from django.core import mail
+        from .jobs import vacios_resumen_diario
+        prealta_lista('LCRR0700/26', contenedor_valido('MSCU', 700700), fecha_limite=HOY)
+        conteos = vacios_resumen_diario(hoy=HOY)
+        vacios_resumen_diario(hoy=HOY)
+        self.assertEqual(conteos['activos'], 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Vencen hoy o mañana', mail.outbox[0].body)
+        self.assertEqual(Notificacion.objects.get().estado, 'ENVIADO')
+
+
+class MetricasTests(TestCase):
+
+    def test_sin_datos_no_inventa_porcentajes(self):
+        from .metricas import calcular_metricas_vacios
+        m = calcular_metricas_vacios(hoy=HOY)
+        self.assertEqual(m['total'], 0)
+        self.assertIsNone(m['cumplimiento_dias_libres_pct'])
+        self.assertIsNone(m['automaticas_pct'])
+
+    def test_calcula_con_datos_reales(self):
+        from .metricas import calcular_metricas_vacios
+        ref = crear_ref('LCRR0800/26')
+        Contenedor.objects.create(referencia=ref, num_cont=contenedor_valido('MSCU', 800800), tipo='40HC')
+        vacios_detectar_sin_aviso(hoy=HOY)
+        PreAltaVacio.objects.create(referencia=crear_ref('LCRR0801/26'), contenedor=contenedor_valido('MSCU', 800801),
+                                    fecha_limite=date(2026, 12, 1))
+        m = calcular_metricas_vacios(hoy=HOY)
+        self.assertEqual(m['total'], 2)
+        self.assertEqual(m['automaticas_pct'], 50.0)
+        self.assertEqual(m['vencidas_activas'], 2)
+
+    def test_pagina_de_metricas_carga(self):
+        u = User.objects.create_user('u', password='x')
+        self.client.force_login(u)
+        resp = self.client.get(reverse('vacios:metricas'))
+        self.assertContains(resp, 'Sin datos')
 
 
 class SchedulerTests(TestCase):

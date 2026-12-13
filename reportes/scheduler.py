@@ -98,7 +98,7 @@ def start():
     scheduler.add_job(
         vacios_alertas_vencimiento,
         trigger='cron',
-        hour=8,
+        hour='8,14',
         minute=30,
         id='vacios_alertas_vencimiento',
         replace_existing=True,
@@ -124,6 +124,6 @@ def start():
 
     try:
         scheduler.start()
-        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min) + vacíos sin aviso (cada hora, min 5).')
+        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min) + vacíos: sin aviso (cada hora), alertas (8:30 y 14:30), resumen (7:30), conciliación Loginco (cada 30 min).')
     except Exception as e:
         logger.error(f'Error al iniciar APScheduler: {e}')

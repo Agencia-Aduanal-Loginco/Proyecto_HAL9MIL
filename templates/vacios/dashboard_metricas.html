@@ -12,22 +12,44 @@
     </div>
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+  <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
     <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
-      <p class="text-xs text-slate-400 uppercase font-semibold">Total Pre-altas</p>
-      <p class="text-3xl font-bold text-slate-900 mt-2 font-mono">{{ metricas.total }}</p>
+      <p class="text-xs text-slate-400 uppercase font-semibold">Pre-altas activas</p>
+      <p class="text-3xl font-bold text-slate-900 mt-2 font-mono">{{ metricas.activas }}</p>
+      <p class="text-xs text-slate-400 mt-1">de {{ metricas.total }} en total</p>
+    </div>
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+      <p class="text-xs text-slate-400 uppercase font-semibold">Vencidas sin entregar</p>
+      <p class="text-3xl font-bold {% if metricas.vencidas_activas %}text-red-600{% else %}text-emerald-600{% endif %} mt-2 font-mono">{{ metricas.vencidas_activas }}</p>
+    </div>
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+      <p class="text-xs text-slate-400 uppercase font-semibold">En revisión</p>
+      <p class="text-3xl font-bold text-amber-600 mt-2 font-mono">{{ metricas.en_revision }}</p>
     </div>
     <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
       <p class="text-xs text-slate-400 uppercase font-semibold">Cerradas con EIR</p>
       <p class="text-3xl font-bold text-emerald-600 mt-2 font-mono">{{ metricas.cerradas }}</p>
     </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
     <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
-      <p class="text-xs text-slate-400 uppercase font-semibold">Cumplimiento Días Libres</p>
-      <p class="text-3xl font-bold text-sky-600 mt-2 font-mono">{{ metricas.cumplimiento_dias_libres_pct }}%</p>
+      <p class="text-xs text-slate-400 uppercase font-semibold">Cumplimiento de días libres</p>
+      {% if metricas.cumplimiento_dias_libres_pct is not None %}
+        <p class="text-3xl font-bold text-sky-600 mt-2 font-mono">{{ metricas.cumplimiento_dias_libres_pct }}%</p>
+        <p class="text-xs text-slate-400 mt-1">Entregas en o antes de la fecha límite ({{ metricas.entregas_evaluadas }} evaluadas)</p>
+      {% else %}
+        <p class="text-lg text-slate-400 mt-2">Sin datos: aún no hay entregas registradas</p>
+      {% endif %}
     </div>
     <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
-      <p class="text-xs text-slate-400 uppercase font-semibold">Demoras Evitadas (Est.)</p>
-      <p class="text-3xl font-bold text-indigo-600 mt-2 font-mono">${{ metricas.demoras_evitadas_pesos|floatformat:2 }}</p>
+      <p class="text-xs text-slate-400 uppercase font-semibold">Detectadas automáticamente</p>
+      {% if metricas.automaticas_pct is not None %}
+        <p class="text-3xl font-bold text-indigo-600 mt-2 font-mono">{{ metricas.automaticas_pct }}%</p>
+        <p class="text-xs text-slate-400 mt-1">Creadas por la detección desde CASA, sin captura manual</p>
+      {% else %}
+        <p class="text-lg text-slate-400 mt-2">Sin datos</p>
+      {% endif %}
     </div>
   </div>
 </div>

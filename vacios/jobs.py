@@ -8,8 +8,11 @@ from django.utils import timezone
 from referencias.models import Referencia
 
 from .iso6346 import calcular_fecha_limite, normalizar_bl, normalizar_contenedor, owner_code, validar_iso6346
-from .models import ESTADOS_TERMINALES, Naviera, Notificacion, PreAltaEvento, PreAltaVacio
-from .services_gateway import vacios_reconciliar_gateway
+from .models import ESTADOS_TERMINALES, Naviera, PreAltaEvento, PreAltaVacio
+from .notificaciones import (
+    coordinadores_whatsapp, correos_resumen, enviar, obtener_o_crear,
+)
+from .services_gateway import vacios_reconciliar_gateway  # noqa: F401  (lo registra el scheduler)
 
 logger = logging.getLogger(__name__)
 
@@ -148,84 +151,99 @@ def vacios_detectar_sin_aviso(hoy=None):
     return creados
 
 
-def vacios_reprocesar_atorados():
-    """
-    Reprocesa documentos pendientes de procesamiento en vacíos.
-    """
-    from .models import DocumentoVacio
-    pendientes = DocumentoVacio.objects.filter(estado_procesamiento='PENDIENTE')
-    reprocesados = 0
-    for doc in pendientes:
-        doc.estado_procesamiento = 'OK'
-        doc.save()
-        reprocesados += 1
-    logger.info('Vacíos reprocesar atorados: %s documentos actualizados.', reprocesados)
-    return reprocesados
+
+def _tipo_alerta(dias_restantes):
+    if dias_restantes < 0:
+        return 'VENCIDO'
+    return {0: 'T_0', 1: 'T_1', 3: 'T_3'}.get(dias_restantes)
 
 
 def vacios_alertas_vencimiento(hoy=None):
     """
-    Genera alertas T-3, T-1 y VENCIDO para pre-altas activas.
-    Idempotente por clave_dedupe.
+    Alertas T-3, T-1, día 0 y VENCIDO (diaria hasta que se cierre) por
+    WhatsApp a VACIOS_WHATSAPP_COORDINADORES, con la plantilla aprobada.
+
+    La clave de dedupe es por pre-alta, tipo, día y destinatario: correr el
+    job dos veces el mismo día no duplica lo que ya salió, y reintenta lo
+    que quedó PENDIENTE o ERROR.
+
+    Devuelve cuántas se confirmaron como enviadas en esta corrida.
     """
     hoy = hoy or timezone.localdate()
-    prealtas = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).filter(fecha_limite__isnull=False)
+    destinatarios = coordinadores_whatsapp()
+    if not destinatarios:
+        logger.warning('Vacíos alertas: VACIOS_WHATSAPP_COORDINADORES vacío; no se generan alertas.')
+        return 0
 
+    prealtas = (
+        PreAltaVacio.objects
+        .exclude(estado__in=ESTADOS_TERMINALES)
+        .filter(fecha_limite__isnull=False)
+        .select_related('referencia', 'patio')
+    )
     enviadas = 0
     for p in prealtas:
-        dias = (p.fecha_limite - hoy).days
-        tipo = None
-        if dias < 0:
-            tipo = 'VENCIDO'
-        elif dias == 1:
-            tipo = 'T_1'
-        elif dias == 3:
-            tipo = 'T_3'
-
-        if tipo:
-            dedupe = f'vacios-{p.id}-{tipo}-{hoy}'
-            if not Notificacion.objects.filter(clave_dedupe=dedupe).exists():
-                notif = Notificacion.objects.create(
-                    pre_alta=p,
-                    tipo=tipo,
-                    canal='WHATSAPP',
-                    destinatario=getattr(settings, 'VACIOS_COORDINADOR_WA', '5215500000000'),
-                    mensaje=f'Contenedor {p.contenedor} ({p.referencia.num_refe}) {tipo}: límite {p.fecha_limite}.',
-                    clave_dedupe=dedupe,
-                    estado='PENDIENTE'
-                )
-                try:
-                    notif.estado = 'ENVIADO'
-                    notif.enviado_en = timezone.now()
-                    notif.save()
-                    enviadas += 1
-                except Exception as e:
-                    notif.estado = 'ERROR'
-                    notif.error_msg = str(e)
-                    notif.save()
+        tipo = _tipo_alerta((p.fecha_limite - hoy).days)
+        if not tipo:
+            continue
+        for numero in destinatarios:
+            notif = obtener_o_crear(
+                f'vacios-{p.pk}-{tipo}-{hoy:%Y%m%d}-{numero}',
+                pre_alta=p,
+                tipo=tipo,
+                canal='WHATSAPP',
+                destinatario=numero,
+                mensaje=f'Contenedor {p.contenedor} ({p.referencia.num_refe}) {tipo}: límite {p.fecha_limite:%d/%m/%Y}.',
+            )
+            if notif.estado != 'ENVIADO' and enviar(notif):
+                enviadas += 1
     return enviadas
 
 
 def vacios_resumen_diario(hoy=None):
     """
-    Genera resumen diario de pre-altas y pendientes para coordinadores.
+    Resumen diario por correo a VACIOS_EMAILS_RESUMEN: activas, en revisión,
+    vencidas y lo que vence hoy o mañana. Devuelve los conteos.
     """
     hoy = hoy or timezone.localdate()
-    total_activos = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).count()
-    en_revision = PreAltaVacio.objects.filter(requiere_revision=True).count()
-    vencidos = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).filter(fecha_limite__lt=hoy).count()
+    activas = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES)
+    conteos = {
+        'activos': activas.count(),
+        'en_revision': activas.filter(requiere_revision=True).count(),
+        'vencidos': activas.filter(fecha_limite__lt=hoy).count(),
+    }
+    por_vencer = list(
+        activas.filter(fecha_limite__gte=hoy, fecha_limite__lte=hoy + timedelta(days=1))
+        .select_related('referencia').order_by('fecha_limite')
+    )
 
-    dedupe = f'vacios-resumen-{hoy}'
-    if not Notificacion.objects.filter(clave_dedupe=dedupe).exists():
-        Notificacion.objects.create(
+    destinatarios = correos_resumen()
+    if not destinatarios:
+        logger.warning('Vacíos resumen: VACIOS_EMAILS_RESUMEN vacío; no se envía correo.')
+        return conteos
+
+    lineas = [
+        f'Resumen de vacíos {hoy:%d/%m/%Y}',
+        '',
+        f'Activas: {conteos["activos"]}',
+        f'En revisión: {conteos["en_revision"]}',
+        f'Vencidas sin entregar: {conteos["vencidos"]}',
+        '',
+        'Vencen hoy o mañana:',
+    ]
+    lineas += [
+        f'- {p.contenedor} ({p.referencia.num_refe}) límite {p.fecha_limite:%d/%m/%Y}, {p.get_estado_display()}'
+        for p in por_vencer
+    ] or ['- Ninguno']
+    mensaje = '\n'.join(lineas)
+
+    for correo in destinatarios:
+        notif = obtener_o_crear(
+            f'vacios-resumen-{hoy:%Y%m%d}-{correo}',
             tipo='RESUMEN_DIARIO',
             canal='CORREO',
-            destinatario=getattr(settings, 'VACIOS_COORDINADOR_EMAIL', 'trafico@loginco.com.mx'),
-            mensaje=f'Resumen Vacíos {hoy}: Activos: {total_activos}, En revisión: {en_revision}, Vencidos: {vencidos}',
-            clave_dedupe=dedupe,
-            estado='ENVIADO',
-            enviado_en=timezone.now()
+            destinatario=correo,
+            mensaje=mensaje,
         )
-    return {'activos': total_activos, 'en_revision': en_revision, 'vencidos': vencidos}
-
-
+        enviar(notif)
+    return conteos

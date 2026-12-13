@@ -1,29 +1,48 @@
 """
-Métricas de vacíos y pre-altas: cumplimiento de días libres, tiempos y demoras evitadas.
+Métricas de vacíos calculadas con datos reales de la base. Cuando un dato
+no se puede calcular todavía, se devuelve None y la plantilla muestra
+"Sin datos" en lugar de un número inventado.
 """
-from django.db.models import Count, Q
-from .models import PreAltaVacio
+from django.utils import timezone
+
+from .jobs import FUENTE_JOB
+from .models import ESTADOS_TERMINALES, PreAltaEvento, PreAltaVacio
 
 
-def calcular_metricas_vacios() -> dict:
-    total = PreAltaVacio.objects.count()
-    if total == 0:
-        return {
-            'total': 0,
-            'cerradas': 0,
-            'automaticas_pct': 0.0,
-            'cumplimiento_dias_libres_pct': 100.0,
-            'demoras_evitadas_pesos': 0.0,
-        }
+def _pct(parte, total):
+    return round(parte * 100.0 / total, 1) if total else None
 
-    cerradas = PreAltaVacio.objects.filter(estado='CERRADA')
-    cerradas_count = cerradas.count()
-    demoras_evitadas = cerradas_count * 2500.0
+
+def calcular_metricas_vacios(hoy=None) -> dict:
+    hoy = hoy or timezone.localdate()
+    qs = PreAltaVacio.objects.all()
+    activas = qs.exclude(estado__in=ESTADOS_TERMINALES)
+    total = qs.count()
+
+    # Detectadas por el job vs. capturadas a mano: fuente del primer evento.
+    automaticas = PreAltaEvento.objects.filter(
+        estado_anterior='', fuente=FUENTE_JOB
+    ).values('pre_alta').distinct().count()
+
+    # Cumplimiento de días libres: entregas (evento ENTREGADA) en o antes de la fecha límite.
+    entregas = (
+        PreAltaEvento.objects.filter(estado_nuevo='ENTREGADA', pre_alta__fecha_limite__isnull=False)
+        .select_related('pre_alta')
+    )
+    con_fecha = 0
+    a_tiempo = 0
+    for ev in entregas:
+        con_fecha += 1
+        if timezone.localtime(ev.creado_en).date() <= ev.pre_alta.fecha_limite:
+            a_tiempo += 1
 
     return {
         'total': total,
-        'cerradas': cerradas_count,
-        'automaticas_pct': 85.0,
-        'cumplimiento_dias_libres_pct': 98.5,
-        'demoras_evitadas_pesos': demoras_evitadas,
+        'activas': activas.count(),
+        'en_revision': activas.filter(requiere_revision=True).count(),
+        'vencidas_activas': activas.filter(fecha_limite__lt=hoy).count(),
+        'cerradas': qs.filter(estado='CERRADA').count(),
+        'automaticas_pct': _pct(automaticas, total),
+        'entregas_evaluadas': con_fecha,
+        'cumplimiento_dias_libres_pct': _pct(a_tiempo, con_fecha),
     }

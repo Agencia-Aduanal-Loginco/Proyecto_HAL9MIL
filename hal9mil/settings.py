@@ -121,6 +121,21 @@ GLOSA_MINUTOS_ATORADO = int(os.getenv('GLOSA_MINUTOS_ATORADO', '10'))
 if len(sys.argv) > 1 and sys.argv[1] == 'test':
     GLOSA_PROCESAMIENTO_ASINCRONO = False
 
+# ── Vacíos / pre-altas (app vacios) ───────────────────────────────────────────
+VACIOS_DIAS_LIBRES_DEFAULT = int(os.getenv('VACIOS_DIAS_LIBRES_DEFAULT', '7'))
+VACIOS_DIAS_VENTANA_DETECCION = int(os.getenv('VACIOS_DIAS_VENTANA_DETECCION', '30'))
+# Destinatarios de alertas (E.164 separados por coma) y del resumen diario (correos).
+VACIOS_WHATSAPP_COORDINADORES = os.getenv('VACIOS_WHATSAPP_COORDINADORES', '')
+VACIOS_EMAILS_RESUMEN = os.getenv('VACIOS_EMAILS_RESUMEN', '')
+# Plantilla de WhatsApp aprobada por Meta para alertas de vencimiento.
+TWILIO_CONTENT_SID_VACIO_VENCE = os.getenv('TWILIO_CONTENT_SID_VACIO_VENCE', '')
+# Basic Auth del webhook SendGrid Inbound Parse (/vacios/inbound/).
+VACIOS_INBOUND_USER = os.getenv('VACIOS_INBOUND_USER', '')
+VACIOS_INBOUND_PASS = os.getenv('VACIOS_INBOUND_PASS', '')
+# API de Loginco; sin ambas variables el gateway no envía nada (folio manual).
+LOGINCO_API_URL = os.getenv('LOGINCO_API_URL', '')
+LOGINCO_API_KEY = os.getenv('LOGINCO_API_KEY', '')
+
 # ── Email (SendGrid SMTP) ─────────────────────────────────────────────────────
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = 'smtp.sendgrid.net'

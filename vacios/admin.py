@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Naviera, Patio, PreAltaVacio, PreAltaEvento, Notificacion
+from .models import CorreoEntrante, DocumentoVacio, Naviera, Notificacion, Patio, PreAltaEvento, PreAltaVacio
 
 
 class PreAltaEventoInline(admin.TabularInline):
@@ -59,3 +59,37 @@ class NotificacionAdmin(admin.ModelAdmin):
     list_display = ['tipo', 'canal', 'destinatario', 'estado', 'creado_en', 'enviado_en']
     list_filter = ['estado', 'canal', 'tipo']
     search_fields = ['destinatario', 'clave_dedupe', 'mensaje']
+
+
+class DocumentoVacioInline(admin.TabularInline):
+    model = DocumentoVacio
+    extra = 0
+    can_delete = False
+    fields = ['archivo', 'tipo_documento', 'estado_procesamiento', 'hash_archivo', 'creado_en']
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(CorreoEntrante)
+class CorreoEntranteAdmin(admin.ModelAdmin):
+    list_display = ['asunto', 'remitente', 'procesado', 'creado_en']
+    list_filter = ['procesado']
+    search_fields = ['asunto', 'remitente', 'message_id', 'cuerpo_texto']
+    readonly_fields = ['message_id', 'remitente', 'destinatario', 'asunto', 'cuerpo_texto', 'cuerpo_html', 'creado_en']
+    inlines = [DocumentoVacioInline]
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(DocumentoVacio)
+class DocumentoVacioAdmin(admin.ModelAdmin):
+    list_display = ['id', 'tipo_documento', 'estado_procesamiento', 'pre_alta', 'correo', 'creado_en']
+    list_filter = ['estado_procesamiento', 'tipo_documento']
+    search_fields = ['hash_archivo', 'pre_alta__contenedor']
+    raw_id_fields = ['correo', 'pre_alta']
+
+    def has_add_permission(self, request):
+        return False
