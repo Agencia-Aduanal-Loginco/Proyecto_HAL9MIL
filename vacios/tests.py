@@ -23,7 +23,7 @@ from .iso6346 import (
     validar_iso6346,
 )
 from .jobs import vacios_detectar_sin_aviso
-from .models import Naviera, Patio, PreAltaEvento, PreAltaVacio
+from .models import CorreoEntrante, Naviera, Patio, PreAltaEvento, PreAltaVacio
 
 HOY = date(2026, 12, 11)
 MEDIA_TMP = tempfile.mkdtemp(prefix='vacios_test_media_')
@@ -355,6 +355,27 @@ class VistasTests(TestCase):
         self.client.post(self.url, {'accion': 'cambiar_estado', 'nuevo_estado': 'LISTA'})
         self.pre.refresh_from_db()
         self.assertEqual(self.pre.estado, 'LISTA')
+
+
+class InboundWebhookTests(TestCase):
+
+    def test_inbound_webhook_idempotencia(self):
+        url = reverse('vacios:inbound_webhook')
+        data = {
+            'from': 'naviera@msc.com',
+            'to': 'prealtas@loginco.com.mx',
+            'subject': 'Aviso Prealta',
+            'text': 'Contenedor MSCU1234560',
+            'headers': 'Message-ID: <unique-msg-id-123@msc.com>'
+        }
+        response1 = self.client.post(url, data)
+        self.assertEqual(response1.status_code, 200)
+        self.assertEqual(CorreoEntrante.objects.count(), 1)
+
+        # Reenviar el mismo Message-ID (idempotente)
+        response2 = self.client.post(url, data)
+        self.assertEqual(response2.status_code, 200)
+        self.assertEqual(CorreoEntrante.objects.count(), 1)
 
 
 class SchedulerTests(TestCase):

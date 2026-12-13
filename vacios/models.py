@@ -181,3 +181,48 @@ class Notificacion(models.Model):
 
     def __str__(self):
         return f'[{self.canal}] {self.tipo} -> {self.destinatario} ({self.estado})'
+
+
+class CorreoEntrante(models.Model):
+    message_id = models.CharField(max_length=255, unique=True, db_index=True)
+    remitente = models.CharField(max_length=255)
+    destinatario = models.CharField(max_length=255)
+    asunto = models.CharField(max_length=255, blank=True)
+    cuerpo_texto = models.TextField(blank=True)
+    cuerpo_html = models.TextField(blank=True)
+    procesado = models.BooleanField(default=False)
+    error_procesamiento = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado_en']
+        verbose_name = 'Correo Entrante de Vacíos'
+        verbose_name_plural = 'Correos Entrantes de Vacíos'
+
+    def __str__(self):
+        return f'{self.asunto} ({self.remitente})'
+
+
+class DocumentoVacio(models.Model):
+    correo = models.ForeignKey(
+        CorreoEntrante, on_delete=models.CASCADE, related_name='documentos', null=True, blank=True
+    )
+    pre_alta = models.ForeignKey(
+        PreAltaVacio, on_delete=models.SET_NULL, null=True, blank=True, related_name='documentos'
+    )
+    tipo_documento = models.CharField(max_length=50, blank=True)
+    archivo = models.FileField(upload_to='vacios_documentos/%Y/%m/', storage=media_storage)
+    hash_archivo = models.CharField(max_length=64, blank=True, db_index=True)
+    clasificacion_jev = models.JSONField(default=dict, blank=True)
+    datos_extraidos = models.JSONField(default=dict, blank=True)
+    estado_procesamiento = models.CharField(max_length=30, default='PENDIENTE')
+    confianza_match = models.FloatField(default=0.0)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado_en']
+        verbose_name = 'Documento de Vacío'
+        verbose_name_plural = 'Documentos de Vacíos'
+
+    def __str__(self):
+        return f'Doc {self.tipo_documento} ({self.estado_procesamiento})'

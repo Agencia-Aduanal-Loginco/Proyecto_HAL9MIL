@@ -86,7 +86,7 @@ def start():
         jobstore='default',
     )
 
-    from vacios.jobs import vacios_detectar_sin_aviso
+    from vacios.jobs import vacios_detectar_sin_aviso, vacios_alertas_vencimiento, vacios_resumen_diario
     scheduler.add_job(
         vacios_detectar_sin_aviso,
         trigger='cron',
@@ -95,8 +95,24 @@ def start():
         replace_existing=True,
         jobstore='default',
     )
-    # Las alertas de vencimiento, sin EIR y resumen diario son de la Fase 3:
-    # se registran aqui cuando existan en vacios/jobs.py.
+    scheduler.add_job(
+        vacios_alertas_vencimiento,
+        trigger='cron',
+        hour=8,
+        minute=30,
+        id='vacios_alertas_vencimiento',
+        replace_existing=True,
+        jobstore='default',
+    )
+    scheduler.add_job(
+        vacios_resumen_diario,
+        trigger='cron',
+        hour=7,
+        minute=30,
+        id='vacios_resumen_diario',
+        replace_existing=True,
+        jobstore='default',
+    )
 
     try:
         scheduler.start()
