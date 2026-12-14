@@ -619,15 +619,18 @@ class PestanasTableroTests(TestCase):
             prealta_lista('LCRR0901/26', contenedor_valido('MSCU', 900901)), a_las_12(date(2026, 12, 6)))
         self.cancelada = PreAltaVacio.objects.create(
             referencia=crear_ref('LCRR0902/26'), contenedor=contenedor_valido('MSCU', 900902), estado='CANCELADA')
+        self.lista = prealta_lista('LCRR0903/26', contenedor_valido('MSCU', 900903))
+        self.lista.estado = 'LISTA'
+        self.lista.save(update_fields=['estado'])
 
     def _ids(self, tab):
         resp = self.client.get(reverse('vacios:dashboard'), {'tab': tab})
         self.assertEqual(resp.status_code, 200)
         return {p.pk for p in resp.context['prealtas']}, resp
 
-    def test_prealta_solo_pendientes(self):
+    def test_prealta_solo_estado_lista(self):
         ids, _ = self._ids('prealta')
-        self.assertEqual(ids, {self.pendiente.pk})
+        self.assertEqual(ids, {self.lista.pk})
 
     def test_entregadas_con_fecha_de_entrega(self):
         ids, resp = self._ids('entregadas')
@@ -636,14 +639,14 @@ class PestanasTableroTests(TestCase):
 
     def test_historial_incluye_todo(self):
         ids, resp = self._ids('historial')
-        self.assertEqual(ids, {self.pendiente.pk, self.entregada.pk, self.cancelada.pk})
+        self.assertEqual(ids, {self.pendiente.pk, self.entregada.pk, self.cancelada.pk, self.lista.pk})
         self.assertEqual(dict((c, t) for c, _, t in resp.context['pestanas']),
-                         {'prealta': 1, 'entregadas': 1, 'historial': 3})
+                         {'prealta': 1, 'entregadas': 1, 'historial': 4})
 
     def test_tab_invalida_y_estado_fuera_de_pestana(self):
         resp = self.client.get(reverse('vacios:dashboard'), {'tab': 'otra', 'estado': 'CANCELADA'})
         self.assertEqual(resp.context['tab'], 'prealta')
-        self.assertEqual({p.pk for p in resp.context['prealtas']}, {self.pendiente.pk})
+        self.assertEqual({p.pk for p in resp.context['prealtas']}, {self.lista.pk})
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', VACIOS_EMAILS_RESUMEN='')

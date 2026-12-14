@@ -39,8 +39,7 @@ COLUMNAS_ESTADO = [
 # Pestañas del tablero: (clave, etiqueta, estados que incluye; None = todos)
 ESTADOS_ENTREGADAS = ('ENTREGADA', 'CERRADA')
 PESTANAS = [
-    ('prealta', 'Lista de pre-alta',
-     tuple(c for c, _ in COLUMNAS_ESTADO if c not in ESTADOS_ENTREGADAS + ('CANCELADA',))),
+    ('prealta', 'Lista de pre-alta', ('LISTA',)),
     ('entregadas', 'Entregadas', ESTADOS_ENTREGADAS),
     ('historial', 'Historial', None),
 ]
@@ -50,7 +49,7 @@ PESTANAS = [
 def vacios_dashboard_view(request):
     """
     Tablero de pre-altas de vacíos con tres pestañas:
-    - prealta: ciclos abiertos que aún no se entregan (orden por fecha límite).
+    - prealta: solo las que están en LISTA, listas para dar de alta (orden por fecha límite).
     - entregadas: ENTREGADA y CERRADA, con fecha de entrega de la bitácora.
     - historial: todo, incluidas las canceladas.
     """
