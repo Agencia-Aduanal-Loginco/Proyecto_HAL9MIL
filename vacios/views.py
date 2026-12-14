@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models
+from django.db.models import F, OuterRef, Subquery
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 
@@ -14,7 +15,7 @@ from .estados import (
     transiciones_permitidas,
 )
 from .metricas import calcular_metricas_vacios
-from .models import Naviera, Patio, PreAltaVacio
+from .models import Naviera, Patio, PreAltaEvento, PreAltaVacio
 
 
 def _mensaje_error(exc):
@@ -23,43 +24,92 @@ def _mensaje_error(exc):
     return str(exc)
 
 
+COLUMNAS_ESTADO = [
+    ('SIN_AVISO', 'Sin Aviso'),
+    ('REVISION_REQUERIDA', 'Revisión Requerida'),
+    ('LISTA', 'Lista'),
+    ('PREALTA_ENVIADA', 'Enviada'),
+    ('PREALTA_CONFIRMADA', 'Confirmada'),
+    ('TRASLADO_PROGRAMADO', 'Traslado Programado'),
+    ('ENTREGADA', 'Entregada'),
+    ('CERRADA', 'Cerrada'),
+    ('CANCELADA', 'Cancelada'),
+]
+
+# Pestañas del tablero: (clave, etiqueta, estados que incluye; None = todos)
+ESTADOS_ENTREGADAS = ('ENTREGADA', 'CERRADA')
+PESTANAS = [
+    ('prealta', 'Lista de pre-alta',
+     tuple(c for c, _ in COLUMNAS_ESTADO if c not in ESTADOS_ENTREGADAS + ('CANCELADA',))),
+    ('entregadas', 'Entregadas', ESTADOS_ENTREGADAS),
+    ('historial', 'Historial', None),
+]
+
+
 @login_required
 def vacios_dashboard_view(request):
     """
-    Tablero y listado de pre-altas de vacíos.
+    Tablero de pre-altas de vacíos con tres pestañas:
+    - prealta: ciclos abiertos que aún no se entregan (orden por fecha límite).
+    - entregadas: ENTREGADA y CERRADA, con fecha de entrega de la bitácora.
+    - historial: todo, incluidas las canceladas.
     """
+    pestanas = {clave: estados for clave, _, estados in PESTANAS}
+    tab = request.GET.get('tab', 'prealta')
+    if tab not in pestanas:
+        tab = 'prealta'
+    estados_tab = pestanas[tab]
+
     estado_filtro = request.GET.get('estado', '')
     naviera_filtro = request.GET.get('naviera', '')
     q = request.GET.get('q', '')
 
-    qs = PreAltaVacio.objects.select_related('referencia', 'naviera', 'patio').all()
-    if estado_filtro:
-        qs = qs.filter(estado=estado_filtro)
+    base = PreAltaVacio.objects.all()
     if naviera_filtro:
-        qs = qs.filter(naviera_id=naviera_filtro)
+        base = base.filter(naviera_id=naviera_filtro)
     if q:
-        qs = qs.filter(
+        base = base.filter(
             models.Q(contenedor__icontains=q) |
             models.Q(referencia__num_refe__icontains=q) |
             models.Q(folio__icontains=q) |
             models.Q(bl__icontains=q)
         )
 
-    columnas = [
-        ('SIN_AVISO', 'Sin Aviso'),
-        ('REVISION_REQUERIDA', 'Revisión Requerida'),
-        ('LISTA', 'Lista'),
-        ('PREALTA_ENVIADA', 'Enviada'),
-        ('PREALTA_CONFIRMADA', 'Confirmada'),
-        ('TRASLADO_PROGRAMADO', 'Traslado Programado'),
-        ('ENTREGADA', 'Entregada'),
-        ('CERRADA', 'Cerrada'),
-        ('CANCELADA', 'Cancelada'),
-    ]
+    # Conteos por pestaña con los mismos filtros de búsqueda y naviera.
+    conteos = {
+        clave: (base.filter(estado__in=estados) if estados else base).count()
+        for clave, _, estados in PESTANAS
+    }
+
+    qs = base.select_related('referencia', 'naviera', 'patio')
+    if estados_tab:
+        qs = qs.filter(estado__in=estados_tab)
+    columnas = [(c, l) for c, l in COLUMNAS_ESTADO if not estados_tab or c in estados_tab]
+    if estado_filtro and estado_filtro in dict(columnas):
+        qs = qs.filter(estado=estado_filtro)
+    else:
+        estado_filtro = ''
+
+    entrega = (
+        PreAltaEvento.objects
+        .filter(pre_alta=OuterRef('pk'), estado_nuevo='ENTREGADA')
+        .order_by('-creado_en')
+        .values('creado_en')[:1]
+    )
+    qs = qs.annotate(fecha_entrega=Subquery(entrega))
+
+    if tab == 'prealta':
+        qs = qs.order_by(F('fecha_limite').asc(nulls_last=True), 'contenedor')
+    elif tab == 'entregadas':
+        qs = qs.order_by(F('fecha_entrega').desc(nulls_last=True), '-actualizado_en')
+    else:
+        qs = qs.order_by('-creado_en')
 
     context = {
         'prealtas': qs,
         'columnas': columnas,
+        'pestanas': [(clave, etiqueta, conteos[clave]) for clave, etiqueta, _ in PESTANAS],
+        'tab': tab,
         'navieras': Naviera.objects.filter(activo=True),
         'patios': Patio.objects.filter(activo=True),
         'estado_filtro': estado_filtro,

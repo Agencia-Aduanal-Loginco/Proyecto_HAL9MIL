@@ -11,8 +11,23 @@
     </div>
   </div>
 
+  <!-- Pestañas -->
+  <nav class="flex gap-1 border-b border-slate-200 mb-4" aria-label="Pestañas de vacíos">
+    {% for clave, etiqueta, total in pestanas %}
+      <a href="?tab={{ clave }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if naviera_filtro %}&naviera={{ naviera_filtro|urlencode }}{% endif %}"
+         class="px-4 py-2 -mb-px border-b-2 text-sm font-medium transition-colors
+                {% if tab == clave %}border-sky-600 text-sky-700{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300{% endif %}"
+         {% if tab == clave %}aria-current="page"{% endif %}>
+        {{ etiqueta }}
+        <span class="ml-1 inline-flex px-2 py-0.5 rounded-full text-xs
+                     {% if tab == clave %}bg-sky-100 text-sky-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ total }}</span>
+      </a>
+    {% endfor %}
+  </nav>
+
   <!-- Filtros -->
   <form method="get" class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 mb-6 flex flex-wrap gap-4 items-center">
+    <input type="hidden" name="tab" value="{{ tab }}">
     <div class="flex-1 min-w-[240px]">
       <input type="text" name="q" value="{{ q }}" placeholder="Buscar contenedor, referencia, folio, BL..."
              class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none">
@@ -35,7 +50,7 @@
     </div>
     <div class="flex gap-2">
       <button type="submit" class="px-4 py-2 bg-sky-600 text-white rounded-lg text-sm font-medium hover:bg-sky-700 transition-colors">Filtrar</button>
-      <a href="{% url 'vacios:dashboard' %}" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors">Limpiar</a>
+      <a href="{% url 'vacios:dashboard' %}?tab={{ tab }}" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors">Limpiar</a>
     </div>
   </form>
 
@@ -51,6 +66,8 @@
             <th class="p-4">Estado</th>
             <th class="p-4">Folio</th>
             <th class="p-4">Fecha Límite</th>
+            {% if tab == 'prealta' %}<th class="p-4">Días</th>{% endif %}
+            {% if tab != 'prealta' %}<th class="p-4">Entregado</th>{% endif %}
             <th class="p-4 text-right">Acciones</th>
           </tr>
         </thead>
@@ -71,6 +88,8 @@
             <td class="p-4">
               <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-semibold
                 {% if item.estado == 'CERRADA' %}bg-emerald-100 text-emerald-800
+                {% elif item.estado == 'ENTREGADA' %}bg-teal-100 text-teal-800
+                {% elif item.estado == 'CANCELADA' %}bg-red-50 text-red-700
                 {% elif item.estado == 'TRASLADO_PROGRAMADO' %}bg-blue-100 text-blue-800
                 {% elif item.estado == 'PREALTA_CONFIRMADA' %}bg-indigo-100 text-indigo-800
                 {% elif item.estado == 'REVISION_REQUERIDA' %}bg-amber-100 text-amber-800
@@ -83,6 +102,28 @@
             <td class="p-4 text-slate-600">
               {{ item.fecha_limite|date:"d/m/Y"|default:"—" }}
             </td>
+            {% if tab == 'prealta' %}
+            <td class="p-4">
+              {% with d=item.dias_restantes %}
+                {% if d is None %}<span class="text-slate-400">—</span>
+                {% elif d < 0 %}<span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800">Vencido {{ d }}</span>
+                {% elif d == 0 %}<span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800">Hoy</span>
+                {% elif d <= 3 %}<span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">{{ d }}</span>
+                {% else %}<span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">{{ d }}</span>{% endif %}
+              {% endwith %}
+            </td>
+            {% else %}
+            <td class="p-4 text-slate-600">
+              {% if item.fecha_entrega %}
+                {{ item.fecha_entrega|date:"d/m/Y H:i" }}
+                {% if item.fecha_limite and item.fecha_entrega|date:"Y-m-d" > item.fecha_limite|date:"Y-m-d" %}
+                  <p class="text-xs font-semibold text-red-700">Fuera de días libres</p>
+                {% elif item.fecha_limite %}
+                  <p class="text-xs text-emerald-700">A tiempo</p>
+                {% endif %}
+              {% else %}—{% endif %}
+            </td>
+            {% endif %}
             <td class="p-4 text-right">
               <a href="{% url 'vacios:vacio_detalle' item.pk %}" class="inline-flex items-center px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-medium hover:bg-sky-50 hover:text-sky-600 transition-colors">
                 Ver detalle
@@ -91,7 +132,9 @@
           </tr>
           {% empty %}
           <tr>
-            <td colspan="7" class="p-8 text-center text-slate-400">No se encontraron pre-altas de vacíos.</td>
+            <td colspan="8" class="p-8 text-center text-slate-400">
+              {% if tab == 'prealta' %}No hay contenedores pendientes de pre-alta.{% elif tab == 'entregadas' %}No hay contenedores entregados.{% else %}No se encontraron pre-altas de vacíos.{% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>

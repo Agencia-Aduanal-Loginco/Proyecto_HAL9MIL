@@ -17,6 +17,10 @@ class Destinatario(models.Model):
     recibe_wa_ia_referencias   = models.BooleanField(default=False, verbose_name='WA IA Referencias')
     recibe_wa_ia_glosa         = models.BooleanField(default=False, verbose_name='WA IA Glosa')
     recibe_wa_ia_cuenta_gastos = models.BooleanField(default=False, verbose_name='WA IA Cuenta Gastos')
+    # Vacíos — reporte por correo de contenedores entregados y pendientes
+    recibe_vacios_diario  = models.BooleanField(default=False, verbose_name='Vacíos diario')
+    recibe_vacios_semanal = models.BooleanField(default=False, verbose_name='Vacíos semanal')
+    recibe_vacios_mensual = models.BooleanField(default=False, verbose_name='Vacíos mensual')
     notas = models.CharField(max_length=255, blank=True)
 
     class Meta:

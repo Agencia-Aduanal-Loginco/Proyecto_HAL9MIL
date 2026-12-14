@@ -10,7 +10,7 @@ from referencias.models import Referencia
 from .iso6346 import calcular_fecha_limite, normalizar_bl, normalizar_contenedor, owner_code, validar_iso6346
 from .models import ESTADOS_TERMINALES, Naviera, PreAltaEvento, PreAltaVacio
 from .notificaciones import (
-    coordinadores_whatsapp, correos_resumen, enviar, obtener_o_crear,
+    coordinadores_whatsapp, correos_reporte, correos_resumen, enviar, obtener_o_crear,
 )
 from .services_gateway import vacios_reconciliar_gateway  # noqa: F401  (lo registra el scheduler)
 
@@ -200,6 +200,53 @@ def vacios_alertas_vencimiento(hoy=None):
     return enviadas
 
 
+def entregas_en_periodo(inicio, fin):
+    """
+    Pre-altas entregadas entre inicio y fin (fechas locales, inclusivas),
+    tomando la fecha del evento ENTREGADA de la bitacora. Devuelve una lista
+    de (pre_alta, fecha_entrega) ordenada por fecha de entrega.
+    """
+    eventos = (
+        PreAltaEvento.objects
+        .filter(estado_nuevo='ENTREGADA', creado_en__date__gte=inicio, creado_en__date__lte=fin)
+        .select_related('pre_alta__referencia', 'pre_alta__naviera')
+        .order_by('creado_en')
+    )
+    por_prealta = {}
+    for ev in eventos:
+        # Si hubiera mas de un evento ENTREGADA, cuenta el ultimo.
+        por_prealta[ev.pre_alta_id] = (ev.pre_alta, timezone.localtime(ev.creado_en).date())
+    return sorted(por_prealta.values(), key=lambda par: (par[1], par[0].contenedor))
+
+
+def _linea_entrega(pre, fecha_entrega):
+    naviera = pre.naviera.nombre if pre.naviera else 'Sin naviera'
+    if pre.fecha_limite:
+        dif = (fecha_entrega - pre.fecha_limite).days
+        cumplimiento = 'a tiempo' if dif <= 0 else f'FUERA {dif} día(s)'
+        limite = f'{pre.fecha_limite:%d/%m/%Y}'
+    else:
+        cumplimiento = 'sin fecha límite'
+        limite = '-'
+    return (
+        f'- {pre.contenedor} ({pre.referencia.num_refe}) {naviera}: '
+        f'entregado {fecha_entrega:%d/%m/%Y}, límite {limite}, {cumplimiento}'
+    )
+
+
+def _resumen_entregas(entregas):
+    """Conteos de cumplimiento sobre una lista de (pre_alta, fecha_entrega)."""
+    a_tiempo = fuera = sin_fecha = 0
+    for pre, fecha in entregas:
+        if not pre.fecha_limite:
+            sin_fecha += 1
+        elif fecha <= pre.fecha_limite:
+            a_tiempo += 1
+        else:
+            fuera += 1
+    return {'entregados': len(entregas), 'a_tiempo': a_tiempo, 'fuera_de_tiempo': fuera, 'sin_fecha_limite': sin_fecha}
+
+
 def vacios_resumen_diario(hoy=None):
     """
     Resumen diario por correo a VACIOS_EMAILS_RESUMEN: activas, en revisión,
@@ -217,9 +264,13 @@ def vacios_resumen_diario(hoy=None):
         .select_related('referencia').order_by('fecha_limite')
     )
 
+    ayer = hoy - timedelta(days=1)
+    entregas_ayer = entregas_en_periodo(ayer, ayer)
+    conteos['entregados_ayer'] = len(entregas_ayer)
+
     destinatarios = correos_resumen()
     if not destinatarios:
-        logger.warning('Vacíos resumen: VACIOS_EMAILS_RESUMEN vacío; no se envía correo.')
+        logger.warning('Vacíos resumen: sin destinatarios (Destinatario.recibe_vacios_diario ni VACIOS_EMAILS_RESUMEN); no se envía correo.')
         return conteos
 
     lineas = [
@@ -235,6 +286,8 @@ def vacios_resumen_diario(hoy=None):
         f'- {p.contenedor} ({p.referencia.num_refe}) límite {p.fecha_limite:%d/%m/%Y}, {p.get_estado_display()}'
         for p in por_vencer
     ] or ['- Ninguno']
+    lineas += ['', f'Entregados ayer ({ayer:%d/%m/%Y}): {len(entregas_ayer)}']
+    lineas += [_linea_entrega(p, f) for p, f in entregas_ayer]
     mensaje = '\n'.join(lineas)
 
     for correo in destinatarios:
@@ -247,3 +300,73 @@ def vacios_resumen_diario(hoy=None):
         )
         enviar(notif)
     return conteos
+
+
+def periodo_reporte(periodo, hoy):
+    """(inicio, fin) del periodo cerrado anterior a hoy: semana lunes-domingo o mes calendario."""
+    if periodo == 'semanal':
+        inicio = hoy - timedelta(days=hoy.weekday() + 7)
+        return inicio, inicio + timedelta(days=6)
+    if periodo == 'mensual':
+        fin = hoy.replace(day=1) - timedelta(days=1)
+        return fin.replace(day=1), fin
+    raise ValueError(f'Periodo de reporte desconocido: {periodo}')
+
+
+def vacios_reporte_periodo(periodo, hoy=None):
+    """
+    Reporte semanal o mensual por correo a los Destinatario con
+    recibe_vacios_<periodo>: entregados en el periodo (a tiempo / fuera de
+    dias libres, con detalle) y pendientes al dia de hoy. La clave de dedupe
+    es por periodo y correo, asi que correr el job dos veces no duplica.
+    Devuelve los conteos.
+    """
+    hoy = hoy or timezone.localdate()
+    inicio, fin = periodo_reporte(periodo, hoy)
+    entregas = entregas_en_periodo(inicio, fin)
+    conteos = _resumen_entregas(entregas)
+
+    pendientes = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES + ('ENTREGADA',))
+    conteos['pendientes'] = pendientes.count()
+    conteos['pendientes_vencidos'] = pendientes.filter(fecha_limite__lt=hoy).count()
+
+    destinatarios = correos_reporte(periodo)
+    if not destinatarios:
+        logger.info('Vacíos reporte %s: ningún Destinatario con recibe_vacios_%s; no se envía.', periodo, periodo)
+        return conteos
+
+    titulo = 'semanal' if periodo == 'semanal' else 'mensual'
+    lineas = [
+        f'Reporte {titulo} de vacíos {inicio:%d/%m/%Y} al {fin:%d/%m/%Y}',
+        '',
+        f'Entregados en el periodo: {conteos["entregados"]}',
+        f'  A tiempo: {conteos["a_tiempo"]}',
+        f'  Fuera de días libres: {conteos["fuera_de_tiempo"]}',
+        f'  Sin fecha límite: {conteos["sin_fecha_limite"]}',
+        '',
+        f'Pendientes de entregar al {hoy:%d/%m/%Y}: {conteos["pendientes"]} '
+        f'({conteos["pendientes_vencidos"]} ya vencidos)',
+        '',
+        'Detalle de entregados:',
+    ]
+    lineas += [_linea_entrega(p, f) for p, f in entregas] or ['- Ninguno']
+    mensaje = '\n'.join(lineas)
+
+    for correo in destinatarios:
+        notif = obtener_o_crear(
+            f'vacios-{periodo}-{inicio:%Y%m%d}-{correo}'[:100],
+            tipo=f'REPORTE_{periodo.upper()}',
+            canal='CORREO',
+            destinatario=correo,
+            mensaje=mensaje,
+        )
+        enviar(notif)
+    return conteos
+
+
+def vacios_reporte_semanal():
+    return vacios_reporte_periodo('semanal')
+
+
+def vacios_reporte_mensual():
+    return vacios_reporte_periodo('mensual')

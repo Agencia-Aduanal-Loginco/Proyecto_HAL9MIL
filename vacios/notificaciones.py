@@ -34,8 +34,32 @@ def coordinadores_whatsapp() -> list:
     return _lista(getattr(settings, 'VACIOS_WHATSAPP_COORDINADORES', ''))
 
 
+PERIODOS_REPORTE = ('diario', 'semanal', 'mensual')
+
+
+def correos_reporte(periodo: str) -> list:
+    """
+    Correos que reciben el reporte de vacios del periodo: los Destinatario
+    activos con recibe_vacios_<periodo> marcado (se administran en
+    Reportes automaticos > Destinatarios). Para el diario se suman tambien
+    los de VACIOS_EMAILS_RESUMEN, que era la configuracion anterior.
+    """
+    if periodo not in PERIODOS_REPORTE:
+        raise ValueError(f'Periodo de reporte desconocido: {periodo}')
+    from reportes.models import Destinatario
+    correos = set(
+        Destinatario.objects
+        .filter(activo=True, **{f'recibe_vacios_{periodo}': True})
+        .exclude(email='')
+        .values_list('email', flat=True)
+    )
+    if periodo == 'diario':
+        correos.update(_lista(getattr(settings, 'VACIOS_EMAILS_RESUMEN', '')))
+    return sorted({c.strip().lower() for c in correos if c.strip()})
+
+
 def correos_resumen() -> list:
-    return _lista(getattr(settings, 'VACIOS_EMAILS_RESUMEN', ''))
+    return correos_reporte('diario')
 
 
 def variables_vencimiento(pre_alta) -> dict:

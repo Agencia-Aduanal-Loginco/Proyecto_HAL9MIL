@@ -10,16 +10,19 @@ class DestinatarioAdmin(admin.ModelAdmin):
         'recibe_semanal', 'recibe_mensual',
         'recibe_wa_semanal', 'recibe_wa_mensual',
         'recibe_wa_ia_referencias', 'recibe_wa_ia_glosa', 'recibe_wa_ia_cuenta_gastos',
+        'recibe_vacios_diario', 'recibe_vacios_semanal', 'recibe_vacios_mensual',
     )
     list_editable = (
         'activo', 'recibe_semanal', 'recibe_mensual',
         'recibe_wa_semanal', 'recibe_wa_mensual',
         'recibe_wa_ia_referencias', 'recibe_wa_ia_glosa', 'recibe_wa_ia_cuenta_gastos',
+        'recibe_vacios_diario', 'recibe_vacios_semanal', 'recibe_vacios_mensual',
     )
     list_filter = (
         'activo', 'recibe_semanal', 'recibe_mensual',
         'recibe_wa_semanal', 'recibe_wa_mensual',
         'recibe_wa_ia_referencias', 'recibe_wa_ia_glosa', 'recibe_wa_ia_cuenta_gastos',
+        'recibe_vacios_diario', 'recibe_vacios_semanal', 'recibe_vacios_mensual',
     )
     search_fields = ('nombre', 'email', 'whatsapp')
     fieldsets = (
@@ -29,6 +32,11 @@ class DestinatarioAdmin(admin.ModelAdmin):
         ('WhatsApp — Interpretación IA', {
             'description': 'Selecciona los módulos cuya interpretación IA recibirá este destinatario.',
             'fields': ('recibe_wa_ia_referencias', 'recibe_wa_ia_glosa', 'recibe_wa_ia_cuenta_gastos'),
+        }),
+        ('Vacíos — Reporte por correo', {
+            'description': 'Contenedores vacíos entregados en el periodo, a tiempo o fuera de días libres, '
+                           'y pendientes al cierre. Diario 7:30, semanal lunes 7:15, mensual día 1 7:15.',
+            'fields': ('recibe_vacios_diario', 'recibe_vacios_semanal', 'recibe_vacios_mensual'),
         }),
     )
 

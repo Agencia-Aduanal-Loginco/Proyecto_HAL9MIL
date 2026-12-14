@@ -1,6 +1,7 @@
 from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from hal9mil.storage_backends import media_storage
 from referencias.models import Contenedor, Referencia
@@ -136,6 +137,13 @@ class PreAltaVacio(models.Model):
     @property
     def activa(self):
         return self.estado not in ESTADOS_TERMINALES
+
+    @property
+    def dias_restantes(self):
+        """Días que faltan para la fecha límite (negativo = vencido); None si no hay fecha."""
+        if not self.fecha_limite:
+            return None
+        return (self.fecha_limite - timezone.localdate()).days
 
 
 class PreAltaEvento(models.Model):

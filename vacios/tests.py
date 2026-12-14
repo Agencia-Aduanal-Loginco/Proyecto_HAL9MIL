@@ -588,4 +588,121 @@ class SchedulerTests(TestCase):
 
         ids = [c.kwargs.get('id') for c in falso.add_job.call_args_list]
         self.assertIn('vacios_detectar_sin_aviso', ids)
+        self.assertIn('vacios_reporte_semanal', ids)
+        self.assertIn('vacios_reporte_mensual', ids)
         falso.start.assert_called_once()
+
+
+def marcar_entregada(pre, cuando):
+    """Pasa la pre-alta a ENTREGADA con evento fechado en `cuando` (datetime aware)."""
+    pre.estado = 'ENTREGADA'
+    pre.save(update_fields=['estado'])
+    ev = PreAltaEvento.objects.create(pre_alta=pre, estado_anterior='TRASLADO_PROGRAMADO',
+                                      estado_nuevo='ENTREGADA', fuente='usuario')
+    PreAltaEvento.objects.filter(pk=ev.pk).update(creado_en=cuando)
+    return pre
+
+
+def a_las_12(dia):
+    from datetime import datetime, time
+    from django.utils import timezone as tz
+    return tz.make_aware(datetime.combine(dia, time(12, 0)))
+
+
+class PestanasTableroTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user('consulta', password='x')
+        self.client.force_login(self.user)
+        self.pendiente = prealta_lista('LCRR0900/26', contenedor_valido('MSCU', 900900))
+        self.entregada = marcar_entregada(
+            prealta_lista('LCRR0901/26', contenedor_valido('MSCU', 900901)), a_las_12(date(2026, 12, 6)))
+        self.cancelada = PreAltaVacio.objects.create(
+            referencia=crear_ref('LCRR0902/26'), contenedor=contenedor_valido('MSCU', 900902), estado='CANCELADA')
+
+    def _ids(self, tab):
+        resp = self.client.get(reverse('vacios:dashboard'), {'tab': tab})
+        self.assertEqual(resp.status_code, 200)
+        return {p.pk for p in resp.context['prealtas']}, resp
+
+    def test_prealta_solo_pendientes(self):
+        ids, _ = self._ids('prealta')
+        self.assertEqual(ids, {self.pendiente.pk})
+
+    def test_entregadas_con_fecha_de_entrega(self):
+        ids, resp = self._ids('entregadas')
+        self.assertEqual(ids, {self.entregada.pk})
+        self.assertEqual(resp.context['prealtas'][0].fecha_entrega.date(), date(2026, 12, 6))
+
+    def test_historial_incluye_todo(self):
+        ids, resp = self._ids('historial')
+        self.assertEqual(ids, {self.pendiente.pk, self.entregada.pk, self.cancelada.pk})
+        self.assertEqual(dict((c, t) for c, _, t in resp.context['pestanas']),
+                         {'prealta': 1, 'entregadas': 1, 'historial': 3})
+
+    def test_tab_invalida_y_estado_fuera_de_pestana(self):
+        resp = self.client.get(reverse('vacios:dashboard'), {'tab': 'otra', 'estado': 'CANCELADA'})
+        self.assertEqual(resp.context['tab'], 'prealta')
+        self.assertEqual({p.pk for p in resp.context['prealtas']}, {self.pendiente.pk})
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', VACIOS_EMAILS_RESUMEN='')
+class ReportesVaciosTests(TestCase):
+
+    def setUp(self):
+        from reportes.models import Destinatario
+        Destinatario.objects.create(nombre='Semanal', email='Semanal@loginco.com.mx', recibe_vacios_semanal=True)
+        Destinatario.objects.create(nombre='Inactivo', email='off@loginco.com.mx', activo=False,
+                                    recibe_vacios_semanal=True, recibe_vacios_diario=True)
+        Destinatario.objects.create(nombre='Diario', email='diario@loginco.com.mx', recibe_vacios_diario=True)
+
+    def test_destinatarios_por_periodo(self):
+        from .notificaciones import correos_reporte
+        self.assertEqual(correos_reporte('semanal'), ['semanal@loginco.com.mx'])
+        self.assertEqual(correos_reporte('diario'), ['diario@loginco.com.mx'])
+        self.assertEqual(correos_reporte('mensual'), [])
+
+    @override_settings(VACIOS_EMAILS_RESUMEN='trafico@loginco.com.mx,Diario@loginco.com.mx')
+    def test_diario_suma_variable_de_entorno_sin_duplicar(self):
+        from .notificaciones import correos_reporte
+        self.assertEqual(correos_reporte('diario'), ['diario@loginco.com.mx', 'trafico@loginco.com.mx'])
+
+    def test_periodos(self):
+        from .jobs import periodo_reporte
+        lunes = date(2026, 12, 14)
+        self.assertEqual(periodo_reporte('semanal', lunes), (date(2026, 12, 7), date(2026, 12, 13)))
+        self.assertEqual(periodo_reporte('mensual', date(2027, 1, 1)), (date(2026, 12, 1), date(2026, 12, 31)))
+
+    def test_reporte_semanal_entregados_y_dedupe(self):
+        from django.core import mail
+        from .jobs import vacios_reporte_periodo
+        lunes = date(2026, 12, 14)
+        marcar_entregada(prealta_lista('LCRR0910/26', contenedor_valido('MSCU', 910910),
+                                       fecha_limite=date(2026, 12, 10)), a_las_12(date(2026, 12, 9)))
+        marcar_entregada(prealta_lista('LCRR0911/26', contenedor_valido('MSCU', 910911),
+                                       fecha_limite=date(2026, 12, 8)), a_las_12(date(2026, 12, 11)))
+        marcar_entregada(prealta_lista('LCRR0912/26', contenedor_valido('MSCU', 910912)),
+                         a_las_12(date(2026, 12, 2)))  # semana anterior: no cuenta
+        prealta_lista('LCRR0913/26', contenedor_valido('MSCU', 910913), fecha_limite=date(2026, 12, 12))
+
+        conteos = vacios_reporte_periodo('semanal', hoy=lunes)
+        vacios_reporte_periodo('semanal', hoy=lunes)
+
+        self.assertEqual(conteos['entregados'], 2)
+        self.assertEqual(conteos['a_tiempo'], 1)
+        self.assertEqual(conteos['fuera_de_tiempo'], 1)
+        self.assertEqual(conteos['pendientes'], 1)
+        self.assertEqual(conteos['pendientes_vencidos'], 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['semanal@loginco.com.mx'])
+        self.assertIn('Reporte semanal de vacíos 07/12/2026 al 13/12/2026', mail.outbox[0].subject)
+        self.assertIn('FUERA 3 día(s)', mail.outbox[0].body)
+
+    def test_resumen_diario_incluye_entregados_ayer(self):
+        from django.core import mail
+        from .jobs import vacios_resumen_diario
+        marcar_entregada(prealta_lista('LCRR0920/26', contenedor_valido('MSCU', 920920),
+                                       fecha_limite=date(2026, 12, 12)), a_las_12(date(2026, 12, 10)))
+        conteos = vacios_resumen_diario(hoy=HOY)
+        self.assertEqual(conteos['entregados_ayer'], 1)
+        self.assertIn('Entregados ayer (10/12/2026): 1', mail.outbox[0].body)
