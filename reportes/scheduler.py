@@ -89,6 +89,7 @@ def start():
     from vacios.jobs import (
         vacios_detectar_sin_aviso, vacios_alertas_vencimiento, vacios_resumen_diario,
         vacios_reconciliar_gateway, vacios_reporte_semanal, vacios_reporte_mensual,
+        vacios_verificar_bl,
     )
     scheduler.add_job(
         vacios_detectar_sin_aviso,
@@ -113,6 +114,14 @@ def start():
         hour=7,
         minute=30,
         id='vacios_resumen_diario',
+        replace_existing=True,
+        jobstore='default',
+    )
+    scheduler.add_job(
+        vacios_verificar_bl,
+        trigger='cron',
+        minute=20,
+        id='vacios_verificar_bl',
         replace_existing=True,
         jobstore='default',
     )
@@ -147,6 +156,6 @@ def start():
 
     try:
         scheduler.start()
-        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min) + vacíos: sin aviso (cada hora), alertas (8:30 y 14:30), resumen (7:30), reporte semanal (lun 7:15), reporte mensual (día 1, 7:15), conciliación Loginco (cada 30 min).')
+        logger.info('APScheduler iniciado: semanal (lun 7am) + mensual (día 1, 7am) + comisiones (día 1, 6am) + cobranza (diario 8am) + glosa IA atorados (cada 5 min) + vacíos: sin aviso (cada hora), alertas (8:30 y 14:30), resumen (7:30), verificación B/L (cada hora, min 20), reporte semanal (lun 7:15), reporte mensual (día 1, 7:15), conciliación Loginco (cada 30 min).')
     except Exception as e:
         logger.error(f'Error al iniciar APScheduler: {e}')

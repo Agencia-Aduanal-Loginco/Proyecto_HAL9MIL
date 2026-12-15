@@ -8,12 +8,13 @@ dentro de una misma transaccion, con la fila bloqueada.
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from core.permisos import usuario_tiene_modulo
 
 from .iso6346 import calcular_fecha_limite, normalizar_bl, validar_iso6346
 from .models import ESTADOS_TERMINALES, PreAltaEvento, PreAltaVacio
-from .services_verificacion_bl import verificar_bl
+from .services_verificacion_bl import aprobacion_vigente, verificar_bl
 
 GRUPO_VACIOS = 'Vacios'
 
@@ -64,7 +65,7 @@ def faltantes_para_lista(pre_alta):
         faltan.append('Revisión pendiente')
     modo = getattr(settings, 'VACIOS_VERIFICACION_BL_MODO', 'SOMBRA').upper()
     if modo != 'SOMBRA':
-        if pre_alta.verificacion_bl_estado not in ('OK', 'ADVERTENCIA'):
+        if pre_alta.verificacion_bl_estado not in ('OK', 'ADVERTENCIA') and not aprobacion_vigente(pre_alta):
             faltan.append('Verificación contra B/L de Glosa pendiente o con diferencias')
     return faltan
 
@@ -133,6 +134,15 @@ def transicionar(
         if anterior == 'REVISION_REQUERIDA' and nuevo_estado != 'CANCELADA':
             actual.requiere_revision = False
             actual.motivos_revision = []
+            # Una persona que libera una diferencia de B/L la aprueba mientras los datos no cambien.
+            if usuario is not None and actual.verificacion_bl_estado == 'DISCREPANCIA':
+                datos = dict(actual.verificacion_bl or {})
+                datos.update({
+                    'aprobado_por': usuario.get_username(),
+                    'aprobado_en': timezone.now().isoformat(),
+                    'aprobado_huella': actual.verificacion_bl_huella,
+                })
+                actual.verificacion_bl = datos
 
         _validar_reglas(actual, anterior, nuevo_estado, detalles)
 
@@ -220,6 +230,10 @@ def actualizar_datos(pre_alta, usuario, fuente='usuario', **campos):
             fuente=fuente,
             detalles='Datos actualizados: ' + '; '.join(cambios),
         )
+
+    # Cambiar B/L o naviera cambia el resultado del cruce contra el B/L de Glosa.
+    if 'bl' in campos or 'naviera' in campos:
+        verificar_bl(pre_alta, fuente='datos_actualizados')
 
     pre_alta.refresh_from_db()
     return pre_alta

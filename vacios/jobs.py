@@ -13,6 +13,7 @@ from .notificaciones import (
     coordinadores_whatsapp, correos_reporte, correos_resumen, enviar, obtener_o_crear,
 )
 from .services_gateway import vacios_reconciliar_gateway  # noqa: F401  (lo registra el scheduler)
+from .services_verificacion_bl import verificar_bl
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,11 @@ def vacios_detectar_sin_aviso(hoy=None):
                 # Otro proceso lo creo al mismo tiempo; la restriccion unica lo protege.
                 conflictos += 1
                 continue
+
+            try:
+                verificar_bl(pre, fuente=FUENTE_JOB)
+            except Exception:  # noqa: BLE001 - la pre-alta ya quedó creada; el job horario reintenta
+                logger.exception('Vacíos: error verificando B/L de la pre-alta nueva %s', pre.pk)
 
             ya_tienen_ciclo.add((ref.id, num))
             activos.add(num)
@@ -286,6 +292,11 @@ def vacios_resumen_diario(hoy=None):
         f'- {p.contenedor} ({p.referencia.num_refe}) límite {p.fecha_limite:%d/%m/%Y}, {p.get_estado_display()}'
         for p in por_vencer
     ] or ['- Ninguno']
+    abiertas = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES)
+    conteos['sin_bl_glosa'] = abiertas.filter(verificacion_bl_estado='SIN_BL').count()
+    conteos['diferencias_bl'] = abiertas.filter(verificacion_bl_estado='DISCREPANCIA').count()
+    lineas += ['', f'Sin B/L en Glosa: {conteos["sin_bl_glosa"]}',
+               f'Con diferencias de B/L: {conteos["diferencias_bl"]}']
     lineas += ['', f'Entregados ayer ({ayer:%d/%m/%Y}): {len(entregas_ayer)}']
     lineas += [_linea_entrega(p, f) for p, f in entregas_ayer]
     mensaje = '\n'.join(lineas)
@@ -370,3 +381,35 @@ def vacios_reporte_semanal():
 
 def vacios_reporte_mensual():
     return vacios_reporte_periodo('mensual')
+
+
+def pre_altas_por_verificar_bl(ahora=None):
+    """Pre-altas abiertas sin resultado definitivo o con verificación de más de 24 h."""
+    from django.db.models import Q
+    ahora = ahora or timezone.now()
+    return (
+        PreAltaVacio.objects
+        .exclude(estado__in=ESTADOS_TERMINALES)
+        .filter(
+            Q(verificacion_bl_estado__in=['PENDIENTE', 'BL_EN_PROCESO', 'SIN_BL'])
+            | Q(verificacion_bl_en__isnull=True)
+            | Q(verificacion_bl_en__lt=ahora - timedelta(hours=24))
+        )
+        .select_related('referencia', 'naviera', 'contenedor_casa')
+    )
+
+
+def vacios_verificar_bl():
+    """
+    Job horario: re-verifica contra el B/L de Glosa. Si los datos no cambiaron
+    la huella evita trabajo y eventos; así también recoge cambios del sync de CASA.
+    Devuelve cuántas pre-altas revisó.
+    """
+    revisadas = 0
+    for pre in pre_altas_por_verificar_bl():
+        try:
+            verificar_bl(pre, fuente='job_verificar_bl')
+        except Exception:  # noqa: BLE001 - una pre-alta con error no detiene a las demás
+            logger.exception('Vacíos: error verificando B/L de la pre-alta %s', pre.pk)
+        revisadas += 1
+    return revisadas

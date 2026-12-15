@@ -26,7 +26,7 @@ from .iso6346 import (
 )
 from .jobs import vacios_detectar_sin_aviso
 from .models import CorreoEntrante, Naviera, Notificacion, Patio, PreAltaEvento, PreAltaVacio
-from .services_verificacion_bl import verificar_bl, verificar_bl_referencia
+from .services_verificacion_bl import verificar_bl, verificar_bl_referencia, verificar_bl_reglas
 
 HOY = date(2026, 12, 11)
 MEDIA_TMP = tempfile.mkdtemp(prefix='vacios_test_media_')
@@ -108,7 +108,9 @@ class DetectarSinAvisoTests(TestCase):
         self.assertEqual(pre.fecha_limite, date(2026, 12, 10))
         self.assertEqual(pre.contenedor_casa.num_cont, self.cont)
         self.assertFalse(pre.requiere_revision)
-        self.assertEqual(pre.eventos.count(), 1)
+        # Evento de creación + evento de la verificación inicial contra el B/L.
+        self.assertEqual(pre.eventos.filter(estado_anterior='').count(), 1)
+        self.assertNotEqual(pre.verificacion_bl_estado, 'PENDIENTE')
 
     def test_es_idempotente(self):
         self.correr()
@@ -869,7 +871,8 @@ class VerificacionBlTests(TestCase):
             'contenedores': [{'numero': self.cont, 'sello': 'S1', 'tipo': '40HC', 'bultos': 10, 'peso_bruto_kg': 1000}],
         }
         doc.save()
-        documento_procesado.send(sender=DocumentoReferencia, documento=doc)
+        with self.captureOnCommitCallbacks(execute=True):
+            documento_procesado.send(sender=DocumentoReferencia, documento=doc)
         self.pre.refresh_from_db()
         self.assertEqual(self.pre.verificacion_bl_estado, 'OK')
 
@@ -922,22 +925,36 @@ class VerificacionBlTests(TestCase):
         self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
 
     def test_13_aprobacion_manual_con_discrepancia(self):
-        DocumentoReferencia.objects.create(
+        self.pre.patio = Patio.objects.create(nombre='Patio 13')
+        self.pre.fecha_limite = date(2026, 12, 30)
+        self.pre.save()
+        grupo, _ = Group.objects.get_or_create(name='Vacios')
+        operador = User.objects.create_user('operador13', password='x')
+        operador.groups.add(grupo)
+        doc = DocumentoReferencia.objects.create(
             referencia=self.ref, tipo_documento='BL', activo=True, procesamiento_estado='LISTO',
             datos_extraidos={
-                'numero_bl': 'DIFERENTE', 'naviera': 'MAERSK',
+                'numero_bl': 'DIFERENTE01', 'naviera': 'MAERSK',
                 'contenedores': [{'numero': self.cont, 'sello': 'S1', 'tipo': '40HC', 'bultos': 10, 'peso_bruto_kg': 1000}],
             }
         )
         verificar_bl(self.pre)
         self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
 
-        self.pre.estado = 'SIN_AVISO'
-        self.pre.requiere_revision = False
-        self.pre.save()
+        # La persona aprueba la diferencia y puede pasarla a LISTA.
+        transicionar(self.pre, 'LISTA', usuario=operador, detalles='Error de la naviera en el B/L; CASA correcto')
+        self.assertEqual(self.pre.estado, 'LISTA')
+        self.assertEqual(self.pre.verificacion_bl['aprobado_por'], 'operador13')
 
+        # Volver a verificar con los mismos datos no la regresa a revisión.
+        verificar_bl(self.pre, forzar=True)
+        self.assertEqual(self.pre.estado, 'LISTA')
+
+        # Si cambian los datos, la aprobación ya no vale.
+        doc.datos_extraidos['numero_bl'] = 'DIFERENTE02'
+        doc.save()
         verificar_bl(self.pre)
-        self.assertEqual(self.pre.estado, 'SIN_AVISO')
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
 
     def test_14_huella_igual_no_crea_eventos(self):
         DocumentoReferencia.objects.create(
@@ -959,16 +976,16 @@ class VerificacionBlTests(TestCase):
         self.assertEqual(self.pre.estado, 'SIN_AVISO')
 
     def test_16_error_verificacion_no_rompe_glosa(self):
+        from glosa.services_procesamiento import procesar_documento
         doc = DocumentoReferencia.objects.create(
             referencia=self.ref, tipo_documento='BL', activo=True, procesamiento_estado='LISTO',
             datos_extraidos={}
         )
-        # Simulate unexpected error in verification
-        with mock.patch('vacios.services_verificacion_bl.verificar_bl_reglas', side_effect=Exception('DB Error')):
-            try:
-                verificar_bl(self.pre)
-            except Exception:
-                pass
+        with mock.patch('vacios.services_verificacion_bl.verificar_bl_reglas', side_effect=RuntimeError('falla')), \
+             mock.patch('glosa.services_procesamiento._extraer'), \
+             mock.patch('glosa.services_procesamiento.recalcular_glosa'), \
+             self.captureOnCommitCallbacks(execute=True):
+            procesar_documento(doc.pk, clasificar=False)
         doc.refresh_from_db()
         self.assertEqual(doc.procesamiento_estado, 'LISTO')
 
@@ -1042,3 +1059,108 @@ class VerificacionBlTests(TestCase):
         verificar_bl(self.pre)
         self.assertEqual(self.pre.verificacion_bl_estado, 'DISCREPANCIA')
         self.assertTrue(any('[BL-B3]' in r['mensaje'] for r in self.pre.verificacion_bl['reglas']))
+
+
+@override_settings(VACIOS_VERIFICACION_BL_MODO='ACTIVO')
+class VerificacionBlCorreccionesTests(TestCase):
+    """Casos de la revisión del 2026-12-14 (motivos unidos, liberación, aprobación, job)."""
+    def setUp(self):
+        self.nav = Naviera.objects.create(nombre='MAERSK LINE', code='MSK', alias='MAERSK')
+        self.ref = crear_ref('LCRR2000/26')
+        self.cont = contenedor_valido('MSCU', 123123)
+        Contenedor.objects.create(referencia=self.ref, num_cont=self.cont, tipo='40HC')
+        GuiaBL.objects.create(referencia=self.ref, numero_guia='KA0032115', tipo_guia='M')
+        self.pre = PreAltaVacio.objects.create(referencia=self.ref, contenedor=self.cont, naviera=self.nav,
+                                               bl='KA0032115', estado='SIN_AVISO')
+        g, _ = Group.objects.get_or_create(name='Vacios')
+        self.op = User.objects.create_user('op_corr', password='x'); self.op.groups.add(g)
+
+    def doc(self, num='KA0032115', conts=None):
+        conts = conts if conts is not None else [self.cont]
+        return DocumentoReferencia.objects.create(referencia=self.ref, tipo_documento='BL', activo=True,
+            procesamiento_estado='LISTO', datos_extraidos={'numero_bl': num, 'naviera': 'MAERSK',
+            'contenedores': [{'numero': c, 'tipo': '40HC', 'bultos': 1, 'peso_bruto_kg': 1} for c in conts]})
+
+    def test_a_motivo_unido_no_debe_liberar_si_hubo_contenedor(self):
+        otro = contenedor_valido('MSCU', 999999)
+        d = self.doc(num='OTRO123456', conts=[otro])   # falla B3 y B5
+        verificar_bl(self.pre)
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
+        d.datos_extraidos = {'numero_bl': 'KA0032115', 'naviera': 'MAERSK',
+                             'contenedores': [{'numero': self.cont, 'tipo': '40HC', 'bultos': 1, 'peso_bruto_kg': 1}]}
+        d.save()
+        verificar_bl(self.pre)
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA', 'se libero sola con motivo de contenedor')
+
+    def test_b_liberar_a_lista_sin_patio_no_debe_explotar(self):
+        self.pre.patio = Patio.objects.create(nombre='P'); self.pre.fecha_limite = date(2026, 12, 30); self.pre.save()
+        d = self.doc()
+        verificar_bl(self.pre)
+        transicionar(self.pre, 'LISTA', usuario=self.op)
+        d.datos_extraidos['numero_bl'] = 'MAL999999'; d.save()
+        verificar_bl(self.pre)
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
+        PreAltaVacio.objects.filter(pk=self.pre.pk).update(patio=None)
+        self.pre.refresh_from_db()
+        d.datos_extraidos['numero_bl'] = 'KA0032115'; d.save()
+        verificar_bl(self.pre)  # no debe lanzar
+        self.assertIn(self.pre.estado, ('SIN_AVISO',))
+
+    def test_e_b9_tres_bl(self):
+        self.doc('KA0032115'); self.doc('ZZ0000001'); self.doc('KA0032115')
+        reglas = verificar_bl_reglas(self.pre, list(DocumentoReferencia.objects.filter(referencia=self.ref)))
+        b9 = [r for r in reglas if r['codigo'] == 'B9'][0]
+        self.assertEqual(b9['estado'], 'FALLA')
+
+    def test_f_cambio_tipo_de_bl_a_otro_reverifica(self):
+        d = self.doc(); verificar_bl(self.pre)
+        self.assertEqual(self.pre.verificacion_bl_estado, 'OK')
+        d.tipo_documento = 'FACTURA'; d.save()
+        from glosa.signals import documento_procesado
+        with self.captureOnCommitCallbacks(execute=True):
+            documento_procesado.send(sender=DocumentoReferencia, documento=d)
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.verificacion_bl_estado, 'SIN_BL')
+
+    def test_g_aprobacion_se_pierde_si_cambian_datos(self):
+        self.pre.patio = Patio.objects.create(nombre='P'); self.pre.fecha_limite = date(2026, 12, 30); self.pre.save()
+        d = self.doc(num='OTRO123456')
+        verificar_bl(self.pre)
+        transicionar(self.pre, 'SIN_AVISO', usuario=self.op, detalles='aprobado')
+        self.assertEqual(self.pre.estado, 'SIN_AVISO')
+        d.datos_extraidos['numero_bl'] = 'OTRO777777'; d.save()
+        verificar_bl(self.pre)
+        self.assertEqual(self.pre.estado, 'REVISION_REQUERIDA')
+
+    @override_settings(VACIOS_VERIFICACION_BL_DESDE='2099-01-01')
+    def test_h_desde_no_mueve_historico(self):
+        verificar_bl(self.pre)
+        self.assertEqual(self.pre.verificacion_bl_estado, 'SIN_BL')
+        self.assertEqual(self.pre.estado, 'SIN_AVISO')
+
+    def test_i_job_horario(self):
+        from vacios.jobs import vacios_verificar_bl
+        self.assertEqual(vacios_verificar_bl(), 1)
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.verificacion_bl_estado, 'SIN_BL')
+
+    def test_j_tablero_y_detalle_muestran_verificacion(self):
+        self.client.force_login(self.op)
+        verificar_bl(self.pre)
+        resp = self.client.get(reverse('vacios:dashboard'), {'tab': 'historial', 'verificacion_bl': 'SIN_BL'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([p.pk for p in resp.context['prealtas']], [self.pre.pk])
+        self.assertContains(resp, 'B/L Glosa')
+        resp = self.client.get(reverse('vacios:dashboard'), {'tab': 'historial', 'verificacion_bl': 'OK'})
+        self.assertEqual(list(resp.context['prealtas']), [])
+
+        resp = self.client.get(reverse('vacios:vacio_detalle', args=[self.pre.pk]))
+        self.assertContains(resp, 'Verificación contra B/L de Glosa')
+        self.assertContains(resp, 'Subir el B/L en Glosa')
+        self.assertContains(resp, '[BL-B1]')
+
+        self.doc()
+        resp = self.client.post(reverse('vacios:vacio_detalle', args=[self.pre.pk]), {'accion': 'reverificar_bl'}, follow=True)
+        self.pre.refresh_from_db()
+        self.assertEqual(self.pre.verificacion_bl_estado, 'OK')
+        self.assertEqual(self.pre.estado, 'SIN_AVISO')

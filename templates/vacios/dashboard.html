@@ -14,7 +14,7 @@
   <!-- Pestañas -->
   <nav class="flex gap-1 border-b border-slate-200 mb-4" aria-label="Pestañas de vacíos">
     {% for clave, etiqueta, total in pestanas %}
-      <a href="?tab={{ clave }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if naviera_filtro %}&naviera={{ naviera_filtro|urlencode }}{% endif %}"
+      <a href="?tab={{ clave }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if naviera_filtro %}&naviera={{ naviera_filtro|urlencode }}{% endif %}{% if bl_filtro %}&verificacion_bl={{ bl_filtro }}{% endif %}"
          class="px-4 py-2 -mb-px border-b-2 text-sm font-medium transition-colors
                 {% if tab == clave %}border-sky-600 text-sky-700{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300{% endif %}"
          {% if tab == clave %}aria-current="page"{% endif %}>
@@ -50,6 +50,14 @@
         {% endfor %}
       </select>
     </div>
+    <div>
+      <select name="verificacion_bl" class="px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none">
+        <option value="">Verificación B/L: todas</option>
+        {% for clave, etiqueta in estados_verificacion_bl %}
+          <option value="{{ clave }}" {% if bl_filtro == clave %}selected{% endif %}>{{ etiqueta }}</option>
+        {% endfor %}
+      </select>
+    </div>
     <div class="flex gap-2">
       <button type="submit" class="px-4 py-2 bg-sky-600 text-white rounded-lg text-sm font-medium hover:bg-sky-700 transition-colors">Filtrar</button>
       <a href="{% url 'vacios:dashboard' %}?tab={{ tab }}" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors">Limpiar</a>
@@ -66,6 +74,7 @@
             <th class="p-4">Referencia</th>
             <th class="p-4">Naviera / BL</th>
             <th class="p-4">Estado</th>
+            <th class="p-4">B/L Glosa</th>
             <th class="p-4">Folio</th>
             <th class="p-4">Fecha Límite</th>
             {% if tab == 'prealta' %}<th class="p-4">Días</th>{% endif %}
@@ -98,6 +107,17 @@
                 {% elif item.estado == 'SIN_AVISO' %}bg-slate-100 text-slate-700
                 {% else %}bg-slate-100 text-slate-800{% endif %}">
                 {{ item.get_estado_display }}
+              </span>
+            </td>
+            <td class="p-4">
+              <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold
+                {% if item.verificacion_bl_estado == 'OK' %}bg-emerald-100 text-emerald-800
+                {% elif item.verificacion_bl_estado == 'ADVERTENCIA' %}bg-amber-100 text-amber-800
+                {% elif item.verificacion_bl_estado == 'DISCREPANCIA' %}bg-red-100 text-red-800
+                {% elif item.verificacion_bl_estado == 'SIN_BL' %}bg-slate-700 text-white
+                {% elif item.verificacion_bl_estado == 'BL_EN_PROCESO' %}bg-sky-100 text-sky-800
+                {% else %}bg-slate-100 text-slate-600{% endif %}">
+                {% if item.verificacion_bl_estado == 'DISCREPANCIA' %}Diferencias{% else %}{{ item.get_verificacion_bl_estado_display }}{% endif %}
               </span>
             </td>
             <td class="p-4 font-mono text-slate-700">{{ item.folio|default:"—" }}</td>
@@ -134,7 +154,7 @@
           </tr>
           {% empty %}
           <tr>
-            <td colspan="8" class="p-8 text-center text-slate-400">
+            <td colspan="9" class="p-8 text-center text-slate-400">
               {% if tab == 'prealta' %}No hay contenedores listos para pre-alta.{% elif tab == 'entregadas' %}No hay contenedores entregados.{% else %}No se encontraron pre-altas de vacíos.{% endif %}
             </td>
           </tr>

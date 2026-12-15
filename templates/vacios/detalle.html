@@ -183,6 +183,66 @@
     </div>
   </div>
 
+  <!-- Verificación contra B/L de Glosa -->
+  <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 mb-8">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-2 mb-4">
+      <h2 class="text-base font-bold text-slate-800">
+        Verificación contra B/L de Glosa:
+        <span class="{% if vacio.verificacion_bl_estado == 'OK' %}text-emerald-700{% elif vacio.verificacion_bl_estado == 'ADVERTENCIA' %}text-amber-700{% elif vacio.verificacion_bl_estado == 'DISCREPANCIA' %}text-red-700{% else %}text-slate-600{% endif %}">
+          {{ vacio.get_verificacion_bl_estado_display }}
+        </span>
+      </h2>
+      <div class="flex items-center gap-3 text-sm">
+        <a href="{% url 'glosa:glosa_ia_detalle' vacio.referencia.num_refe %}" class="text-sky-700 hover:underline">
+          {% if vacio.verificacion_bl_estado == 'SIN_BL' %}Subir el B/L en Glosa{% else %}Ver documentos en Glosa{% endif %}
+        </a>
+        {% if puede_operar %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="accion" value="reverificar_bl">
+          <button type="submit" class="px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200">Volver a verificar</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% if vacio.verificacion_bl_en %}
+      <p class="text-xs text-slate-500 mb-3">Última verificación: {{ vacio.verificacion_bl_en|date:"d/m/Y H:i" }}{% if vacio.verificacion_bl.numero_bl %} · B/L leído: <span class="font-mono">{{ vacio.verificacion_bl.numero_bl }}</span>{% endif %}</p>
+    {% endif %}
+    {% if aprobacion_bl_vigente %}
+      <p class="mb-3 text-sm text-sky-800 bg-sky-50 border border-sky-200 rounded-lg p-2">
+        Diferencia aprobada por {{ vacio.verificacion_bl.aprobado_por }}. Vale mientras el B/L, CASA y la pre-alta no cambien.
+      </p>
+    {% endif %}
+    {% if reglas_bl %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-50 text-xs uppercase text-slate-600">
+          <tr>
+            <th class="p-2">Regla</th><th class="p-2">CASA</th><th class="p-2">B/L Glosa</th>
+            <th class="p-2">Pre-alta</th><th class="p-2">Resultado</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for r in reglas_bl %}
+          <tr>
+            <td class="p-2 font-mono text-xs text-slate-500">{{ r.codigo }}</td>
+            <td class="p-2 font-mono text-xs">{{ r.valor_casa|default:"" }}</td>
+            <td class="p-2 font-mono text-xs">{{ r.valor_bl|default:"" }}</td>
+            <td class="p-2 font-mono text-xs">{{ r.valor_prealta|default:"" }}</td>
+            <td class="p-2">
+              <span class="font-semibold {% if r.estado == 'OK' %}text-emerald-700{% elif r.estado == 'ADVERTENCIA' %}text-amber-700{% else %}text-red-700{% endif %}">{{ r.estado }}</span>
+              {% if r.estado != 'OK' %}<p class="text-xs text-slate-600">{{ r.mensaje }}</p>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="text-sm text-slate-500">Todavía no se ha verificado esta pre-alta.</p>
+    {% endif %}
+  </div>
+
   <!-- Bitácora de Eventos -->
   <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
     <h2 class="text-base font-bold text-slate-800 mb-4">Bitácora inmutable de eventos</h2>

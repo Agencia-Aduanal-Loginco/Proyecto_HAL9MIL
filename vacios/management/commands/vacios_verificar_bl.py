@@ -1,8 +1,5 @@
 from django.core.management.base import BaseCommand
-from django.utils import timezone
-from datetime import timedelta
 from vacios.models import PreAltaVacio, ESTADOS_TERMINALES
-from vacios.services_verificacion_bl import verificar_bl
 
 
 class Command(BaseCommand):
@@ -23,21 +20,18 @@ class Command(BaseCommand):
             for estado, _ in PreAltaVacio.ESTADOS_VERIFICACION_BL:
                 count = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).filter(verificacion_bl_estado=estado).count()
                 self.stdout.write(f'  {estado}: {count}')
+            self.stdout.write('Reglas con FALLA / ADVERTENCIA:')
+            conteo = {}
+            activas = PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).only('verificacion_bl')
+            for p in activas.iterator():
+                for r in (p.verificacion_bl or {}).get('reglas', []):
+                    if r.get('estado') in ('FALLA', 'ADVERTENCIA'):
+                        clave = (r.get('codigo'), r.get('estado'))
+                        conteo[clave] = conteo.get(clave, 0) + 1
+            for (codigo, estado), n in sorted(conteo.items(), key=lambda x: (int(x[0][0][1:]), x[0][1])):
+                self.stdout.write(f'  {codigo} {estado}: {n}')
             return
 
-        hace_24h = timezone.now() - timedelta(hours=24)
-        prealtas = (
-            PreAltaVacio.objects
-            .exclude(estado__in=ESTADOS_TERMINALES)
-            .filter(
-                verificacion_bl_estado__in=['PENDIENTE', 'BL_EN_PROCESO', 'SIN_BL']
-            ) | PreAltaVacio.objects.exclude(estado__in=ESTADOS_TERMINALES).filter(
-                verificacion_bl_en__lt=hace_24h
-            )
-        ).distinct()
-
-        count = 0
-        for p in prealtas:
-            verificar_bl(p, fuente='management_command')
-            count += 1
+        from vacios.jobs import vacios_verificar_bl
+        count = vacios_verificar_bl()
         self.stdout.write(self.style.SUCCESS(f'Verificación B/L completada para {count} pre-altas.'))

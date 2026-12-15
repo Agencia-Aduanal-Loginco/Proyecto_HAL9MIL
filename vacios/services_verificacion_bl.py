@@ -6,7 +6,10 @@ import json
 import logging
 import re
 
+from datetime import date
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.db import transaction
 
@@ -16,6 +19,52 @@ from vacios.models import ESTADOS_TERMINALES, PreAltaEvento, PreAltaVacio
 from vacios.notificaciones import coordinadores_whatsapp, enviar, obtener_o_crear
 
 logger = logging.getLogger(__name__)
+
+# Motivos que solo puede liberar una persona: diferencias de contenedor y consolidadas.
+CODIGOS_SOLO_PERSONA = {'B5', 'B6', 'B10', 'B12'}
+_RE_CODIGO = re.compile(r'\[BL-(B\d+)\]')
+
+
+def codigos_motivo(motivo):
+    """Todos los códigos [BL-Bn] de un motivo (un motivo viejo puede traer varios unidos)."""
+    return set(_RE_CODIGO.findall(motivo or ''))
+
+
+def liberable_por_sistema(motivos):
+    """True si todos los motivos son de la verificación y ninguno es de contenedor/consolidada."""
+    if not motivos:
+        return False
+    for m in motivos:
+        codigos = codigos_motivo(m)
+        if not codigos or codigos & CODIGOS_SOLO_PERSONA:
+            return False
+    return True
+
+
+def aprobacion_vigente(pre_alta):
+    """Una persona aprobó la diferencia actual y los datos no han cambiado desde entonces."""
+    datos = pre_alta.verificacion_bl or {}
+    huella = datos.get('aprobado_huella')
+    return bool(huella) and huella == pre_alta.verificacion_bl_huella
+
+
+def _fecha_desde():
+    valor = getattr(settings, 'VACIOS_VERIFICACION_BL_DESDE', '') or ''
+    if isinstance(valor, date):
+        return valor
+    try:
+        return date.fromisoformat(str(valor).strip()) if str(valor).strip() else None
+    except ValueError:
+        logger.warning('VACIOS_VERIFICACION_BL_DESDE inválida: %r', valor)
+        return None
+
+
+def aplica_modo_activo(pre_alta):
+    """En modo ACTIVO solo se mueven las pre-altas creadas desde VACIOS_VERIFICACION_BL_DESDE."""
+    desde = _fecha_desde()
+    if not desde or not pre_alta.creado_en:
+        return True
+    return timezone.localtime(pre_alta.creado_en).date() >= desde
 
 
 def verificacion_bl_huella(pre_alta):
@@ -215,19 +264,13 @@ def verificar_bl_reglas(pre_alta, documentos_bl):
         'mensaje': 'Regla B8 (owner codes) desactivada.',
     })
 
-    # B9: Si hay varios B/L activos, sus números no se contradicen entre sí
-    b9_ok = True
-    if len(documentos_bl) > 1:
-        norm_bls = set(norm_guia(d.datos_extraidos.get('numero_bl')) for d in documentos_bl if d.datos_extraidos.get('numero_bl'))
-        if len(norm_bls) > 1:
-            b9_ok = False
-            for i, b1 in enumerate(norm_bls):
-                for b2 in list(norm_bls)[i+1:]:
-                    if misma_guia(b1, b2):
-                        b9_ok = True
-                        break
-                if not b9_ok:
-                    break
+    # B9: Si hay varios B/L activos, sus números no se contradicen entre sí (todos los pares compatibles)
+    norm_bls = sorted({norm_guia(n) for n in bls_leidos if norm_guia(n)})
+    b9_ok = all(
+        misma_guia(a, b)
+        for i, a in enumerate(norm_bls)
+        for b in norm_bls[i + 1:]
+    )
     reglas.append({
         'codigo': 'B9',
         'estado': 'OK' if b9_ok else 'FALLA',
@@ -312,13 +355,17 @@ def calcular_estado_global(documentos_bl, reglas):
     return 'OK'
 
 
-def verificar_bl(pre_alta, fuente='sistema'):
+def verificar_bl(pre_alta, fuente='verificacion_bl', forzar=False):
     """
     Ejecuta la verificación de B/L para una pre-alta de vacío.
     Gestiona cambios de estado y notificaciones según el modo configurado.
+    Si los datos no cambiaron (misma huella) no hace nada, salvo forzar=True.
     """
     modo = getattr(settings, 'VACIOS_VERIFICACION_BL_MODO', 'SOMBRA').upper()
-    from vacios.estados import transicionar
+
+    pre_alta.refresh_from_db()
+    if pre_alta.estado in ESTADOS_TERMINALES and pre_alta.verificacion_bl_estado != 'PENDIENTE' and not forzar:
+        return pre_alta
 
     documentos_bl = list(
         pre_alta.referencia.documentos_glosa
@@ -327,7 +374,8 @@ def verificar_bl(pre_alta, fuente='sistema'):
 
     huella = verificacion_bl_huella(pre_alta)
 
-    if pre_alta.verificacion_bl_huella == huella and fuente == 'sistema' and pre_alta.verificacion_bl_estado != 'PENDIENTE':
+    if (not forzar and pre_alta.verificacion_bl_huella == huella
+            and pre_alta.verificacion_bl_estado != 'PENDIENTE'):
         return pre_alta
 
     reglas = verificar_bl_reglas(pre_alta, documentos_bl)
@@ -343,7 +391,12 @@ def verificar_bl(pre_alta, fuente='sistema'):
     with transaction.atomic():
         actual = PreAltaVacio.objects.select_for_update().get(pk=pre_alta.pk)
 
-        estado_anterior = actual.estado
+        # La aprobación de una persona solo vale mientras los datos sean los mismos.
+        previo = actual.verificacion_bl or {}
+        if previo.get('aprobado_huella') == huella:
+            for k in ('aprobado_por', 'aprobado_en', 'aprobado_huella'):
+                datos_verificacion[k] = previo.get(k)
+        aprobado = datos_verificacion.get('aprobado_huella') == huella
 
         actual.verificacion_bl_estado = estado_global
         actual.verificacion_bl = datos_verificacion
@@ -355,93 +408,87 @@ def verificar_bl(pre_alta, fuente='sistema'):
 
         PreAltaEvento.objects.create(
             pre_alta=actual,
-            estado_anterior=estado_anterior,
+            estado_anterior=actual.estado,
             estado_nuevo=actual.estado,
             fuente=fuente,
             detalles=f'Verificación B/L: {estado_global}. Reglas evaluadas: {len(reglas)}.',
         )
 
-        if modo == 'SOMBRA':
-            pass
-        elif modo in ('CANDADO', 'ACTIVO'):
-            if modo == 'ACTIVO' and actual.activa and actual.estado not in ESTADOS_TERMINALES:
-                motivos_nuevos = []
-                for r in reglas:
-                    if r['estado'] == 'FALLA':
-                        motivos_nuevos.append(r['mensaje'])
-
-                if estado_global in ('SIN_BL', 'DISCREPANCIA'):
-                    if actual.estado in ('SIN_AVISO', 'LISTA'):
-                        detalle_motivos = '; '.join(motivos_nuevos)
-                        transicionar(actual, 'REVISION_REQUERIDA', fuente='verificacion_bl', detalles=detalle_motivos)
-                    elif actual.estado in ('PREALTA_ENVIADA', 'PREALTA_CONFIRMADA', 'TRASLADO_PROGRAMADO'):
-                        detalle_motivos = '; '.join(motivos_nuevos)
-                        transicionar(actual, 'REVISION_REQUERIDA', fuente='verificacion_bl', detalles=detalle_motivos)
-                        destinatarios = coordinadores_whatsapp()
-                        for numero in destinatarios:
-                            notif = obtener_o_crear(
-                                f'vacios-bl-disc-{actual.pk}-{huella[:12]}-{numero}',
-                                pre_alta=actual,
-                                tipo='BL_DISCREPANCIA',
-                                canal='WHATSAPP',
-                                destinatario=numero,
-                                mensaje=f'Discrepancia B/L en contenedor {actual.contenedor} ({actual.referencia.num_refe}): {detalle_motivos}',
-                            )
-                            if notif.estado != 'ENVIADO':
-                                enviar(notif)
-                    elif actual.estado == 'REVISION_REQUERIDA':
-                        existentes = set(actual.motivos_revision or [])
-                        agregados = False
-                        nuevos_lista = list(actual.motivos_revision or [])
-                        for m in motivos_nuevos:
-                            if m not in existentes:
-                                nuevos_lista.append(m)
-                                agregados = True
-                        if agregados:
-                            actual.motivos_revision = nuevos_lista
-                            actual.save(update_fields=['motivos_revision'])
-
-                elif estado_global in ('OK', 'ADVERTENCIA'):
-                    if actual.estado == 'REVISION_REQUERIDA':
-                        motivos_actuales = actual.motivos_revision or []
-                        es_liberable_por_sistema = True
-                        codigos_bloqueantes = {'B5', 'B6', 'B10', 'B12'}
-                        for mot in motivos_actuales:
-                            if not mot.startswith('[BL-'):
-                                es_liberable_por_sistema = False
-                                break
-                            match_code = re.search(r'\[BL-([A-Z0-9]+)\]', mot)
-                            if match_code and match_code.group(1) in codigos_bloqueantes:
-                                es_liberable_por_sistema = False
-                                break
-
-                        if es_liberable_por_sistema and motivos_actuales:
-                            estado_destino = 'SIN_AVISO'
-                            ev_anterior = (
-                                actual.eventos
-                                .filter(estado_nuevo='REVISION_REQUERIDA')
-                                .exclude(estado_anterior='REVISION_REQUERIDA')
-                                .order_by('-creado_en')
-                                .first()
-                            )
-                            if ev_anterior and ev_anterior.estado_anterior in ('SIN_AVISO', 'LISTA'):
-                                estado_destino = ev_anterior.estado_anterior
-
-                            transicionar(
-                                actual,
-                                estado_destino,
-                                fuente='verificacion_bl',
-                                detalles='Verificación de B/L corregida: liberada por el sistema.',
-                            )
+        if modo == 'ACTIVO' and aplica_modo_activo(actual) and actual.estado not in ESTADOS_TERMINALES:
+            _aplicar_resultado(actual, reglas, estado_global, huella, aprobado)
 
     pre_alta.refresh_from_db()
     return pre_alta
 
 
-def verificar_bl_referencia(referencia, fuente='sistema'):
+def _aplicar_resultado(actual, reglas, estado_global, huella, aprobado):
+    from vacios.estados import transicionar
+
+    motivos_nuevos = [r['mensaje'] for r in reglas if r['estado'] == 'FALLA']
+
+    if estado_global in ('SIN_BL', 'DISCREPANCIA'):
+        if aprobado:
+            return  # Una persona ya aprobó exactamente esta diferencia.
+        if actual.estado in ('SIN_AVISO', 'LISTA', 'PREALTA_ENVIADA', 'PREALTA_CONFIRMADA', 'TRASLADO_PROGRAMADO'):
+            estaba_afuera = actual.estado in ('PREALTA_ENVIADA', 'PREALTA_CONFIRMADA', 'TRASLADO_PROGRAMADO')
+            detalle_motivos = '; '.join(motivos_nuevos)
+            previos = list(actual.motivos_revision or [])
+            transicionar(actual, 'REVISION_REQUERIDA', fuente='verificacion_bl', detalles=detalle_motivos)
+            # Un motivo por regla, para poder decidir la liberación regla por regla.
+            PreAltaVacio.objects.filter(pk=actual.pk).update(motivos_revision=previos + motivos_nuevos)
+            if estaba_afuera:
+                for numero in coordinadores_whatsapp():
+                    notif = obtener_o_crear(
+                        f'vacios-bl-disc-{actual.pk}-{huella[:12]}-{numero}'[:100],
+                        pre_alta=actual,
+                        tipo='BL_DISCREPANCIA',
+                        canal='WHATSAPP',
+                        destinatario=numero,
+                        mensaje=f'Discrepancia B/L en contenedor {actual.contenedor} ({actual.referencia.num_refe}): {detalle_motivos}',
+                    )
+                    if notif.estado != 'ENVIADO':
+                        enviar(notif)
+        elif actual.estado == 'REVISION_REQUERIDA':
+            existentes = list(actual.motivos_revision or [])
+            agregar = [m for m in motivos_nuevos if m not in existentes]
+            if agregar:
+                actual.motivos_revision = existentes + agregar
+                actual.requiere_revision = True
+                actual.save(update_fields=['motivos_revision', 'requiere_revision'])
+        return
+
+    if estado_global in ('OK', 'ADVERTENCIA') and actual.estado == 'REVISION_REQUERIDA':
+        if not liberable_por_sistema(actual.motivos_revision or []):
+            return
+        ev_anterior = (
+            actual.eventos
+            .filter(estado_nuevo='REVISION_REQUERIDA')
+            .exclude(estado_anterior='REVISION_REQUERIDA')
+            .order_by('-creado_en', '-pk')
+            .first()
+        )
+        destinos = ['SIN_AVISO']
+        if ev_anterior and ev_anterior.estado_anterior == 'LISTA':
+            destinos = ['LISTA', 'SIN_AVISO']
+        for destino in destinos:
+            try:
+                transicionar(
+                    actual, destino, fuente='verificacion_bl',
+                    detalles='Verificación de B/L corregida: liberada por el sistema.',
+                )
+                return
+            except ValidationError as e:
+                # Regresar a LISTA puede fallar por otro dato (patio, fecha límite): queda en SIN_AVISO.
+                logger.info('Vacíos: no se pudo liberar %s a %s: %s', actual.pk, destino, e)
+
+
+def verificar_bl_referencia(referencia, fuente='verificacion_bl'):
     """
     Ejecuta verificación de B/L para todas las pre-altas activas de una referencia.
     """
     prealtas = referencia.prealtas_vacios.exclude(estado__in=ESTADOS_TERMINALES)
     for pre in prealtas:
-        verificar_bl(pre, fuente=fuente)
+        try:
+            verificar_bl(pre, fuente=fuente)
+        except Exception:  # noqa: BLE001 - una pre-alta con error no detiene a las demás
+            logger.exception('Vacíos: error verificando B/L de la pre-alta %s', pre.pk)

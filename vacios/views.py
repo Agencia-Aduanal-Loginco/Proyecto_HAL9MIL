@@ -16,6 +16,7 @@ from .estados import (
 )
 from .metricas import calcular_metricas_vacios
 from .models import Naviera, Patio, PreAltaEvento, PreAltaVacio
+from .services_verificacion_bl import aprobacion_vigente, verificar_bl
 
 
 def _mensaje_error(exc):
@@ -61,11 +62,16 @@ def vacios_dashboard_view(request):
 
     estado_filtro = request.GET.get('estado', '')
     naviera_filtro = request.GET.get('naviera', '')
+    bl_filtro = request.GET.get('verificacion_bl', '')
     q = request.GET.get('q', '')
 
     base = PreAltaVacio.objects.all()
     if naviera_filtro:
         base = base.filter(naviera_id=naviera_filtro)
+    if bl_filtro in dict(PreAltaVacio.ESTADOS_VERIFICACION_BL):
+        base = base.filter(verificacion_bl_estado=bl_filtro)
+    else:
+        bl_filtro = ''
     if q:
         base = base.filter(
             models.Q(contenedor__icontains=q) |
@@ -113,6 +119,8 @@ def vacios_dashboard_view(request):
         'patios': Patio.objects.filter(activo=True),
         'estado_filtro': estado_filtro,
         'naviera_filtro': naviera_filtro,
+        'bl_filtro': bl_filtro,
+        'estados_verificacion_bl': PreAltaVacio.ESTADOS_VERIFICACION_BL,
         'q': q,
         'en_revision': PreAltaVacio.objects.filter(estado='REVISION_REQUERIDA').count(),
     }
@@ -173,6 +181,10 @@ def _procesar_accion(request, vacio):
         actualizar_datos(vacio, usuario, **campos)
         return 'Datos actualizados.'
 
+    if accion == 'reverificar_bl':
+        vacio = verificar_bl(vacio, fuente='usuario', forzar=True)
+        return f'Verificación contra B/L de Glosa: {vacio.get_verificacion_bl_estado_display()}.'
+
     raise ValidationError('Acción no reconocida.')
 
 
@@ -202,6 +214,8 @@ def vacio_detalle_view(request, pk):
         'editable': vacio.estado in ESTADOS_EDITABLES,
         'navieras': Naviera.objects.filter(activo=True),
         'patios': Patio.objects.filter(activo=True),
+        'reglas_bl': (vacio.verificacion_bl or {}).get('reglas', []),
+        'aprobacion_bl_vigente': aprobacion_vigente(vacio),
     }
     return render(request, 'vacios/detalle.html', context)
 
