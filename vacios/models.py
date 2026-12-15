@@ -17,6 +17,10 @@ class Naviera(models.Model):
         max_length=200, blank=True,
         help_text='Prefijos de contenedor propios de la naviera, separados por coma (ej. MSCU,MEDU).',
     )
+    alias = models.CharField(
+        max_length=255, blank=True,
+        help_text='Nombres alternativos de la naviera para matching, separados por coma (ej. MAERSK, MAERSK LINE, MAERSK A/S).',
+    )
     dominio_correo = models.CharField(max_length=100, blank=True)
     dias_libres_default = models.IntegerField(default=7)
     canal_prealta = models.CharField(
@@ -40,6 +44,9 @@ class Naviera(models.Model):
 
     def lista_owner_codes(self):
         return [c.strip().upper() for c in self.owner_codes.split(',') if c.strip()]
+
+    def lista_alias(self):
+        return [a.strip().upper() for a in self.alias.split(',') if a.strip()]
 
 
 class Patio(models.Model):
@@ -82,6 +89,15 @@ class PreAltaVacio(models.Model):
         ('MANUAL', 'Captura manual'),
     ]
 
+    ESTADOS_VERIFICACION_BL = [
+        ('PENDIENTE', 'Pendiente'),
+        ('BL_EN_PROCESO', 'B/L en Proceso'),
+        ('SIN_BL', 'Sin B/L'),
+        ('DISCREPANCIA', 'Discrepancia'),
+        ('ADVERTENCIA', 'Advertencia'),
+        ('OK', 'OK'),
+    ]
+
     referencia = models.ForeignKey(
         Referencia, on_delete=models.CASCADE, related_name='prealtas_vacios'
     )
@@ -98,6 +114,12 @@ class PreAltaVacio(models.Model):
     )
     bl = models.CharField(max_length=60, blank=True, db_index=True)
     estado = models.CharField(max_length=30, choices=ESTADOS, default='SIN_AVISO', db_index=True)
+    verificacion_bl_estado = models.CharField(
+        max_length=30, choices=ESTADOS_VERIFICACION_BL, default='PENDIENTE', db_index=True
+    )
+    verificacion_bl = models.JSONField(default=dict, blank=True)
+    verificacion_bl_en = models.DateTimeField(null=True, blank=True)
+    verificacion_bl_huella = models.CharField(max_length=64, blank=True)
     folio = models.CharField(max_length=50, blank=True)
     fecha_arribo = models.DateField(null=True, blank=True)
     fuente_fecha_inicio = models.CharField(
