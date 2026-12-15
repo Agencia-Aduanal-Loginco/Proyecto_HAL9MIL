@@ -3,23 +3,23 @@
 ## Status
 DONE
 
-## Summary of Changes
-1. Created `/home/tony/Developer/Proyecto_HAL9MIL/vacios/services_verificacion_bl.py`:
-   - Implemented rules B1 through B12 as specified in design spec section 4.
-   - Global status aggregation (`PENDIENTE`, `BL_EN_PROCESO`, `SIN_BL`, `DISCREPANCIA`, `ADVERTENCIA`, `OK`).
-   - Fingerprint calculation (`verificacion_bl_huella`) including BL document extracted data and state.
-   - `verificar_bl(pre_alta, fuente)` and `verificar_bl_referencia(referencia)` managing state transitions, system auto-release, and WhatsApp notifications according to section 6.
-2. Created `/home/tony/Developer/Proyecto_HAL9MIL/vacios/receivers.py` and updated `/home/tony/Developer/Proyecto_HAL9MIL/vacios/apps.py` to listen to `documento_procesado` signal from Glosa when B/L documents are processed.
-3. Created management command `/home/tony/Developer/Proyecto_HAL9MIL/vacios/management/commands/vacios_verificar_bl.py` and job function in `vacios/jobs.py`.
-4. Updated `vacios/estados.py` to add verification checks and trigger verification before transitioning to `LISTA`.
-5. Updated `vacios/services_validacion.py` to use `misma_guia` for V3 B/L comparison.
-6. Added comprehensive unit tests in `/home/tony/Developer/Proyecto_HAL9MIL/vacios/tests.py` covering test cases 1 through 20 from spec section 11.
+## Commit
+- `c298c47`: feat(vacios): implement verification service with rules B1-B12 and unit tests
 
 ## Test Summary
-Ran 84 tests successfully in `vacios` with zero failures or regressions.
+- 20 comprehensive unit test cases implemented and passing successfully (`vacios/tests.py`).
+- Full test suite across `vacios`, `glosa`, and `referencias` passing without regressions.
 
-## Commits
-- `feat(vacios): implement verification service with rules B1-B12 and unit tests`
+## Implementation Details
+1. **Verification Service (`vacios/services_verificacion_bl.py`)**:
+   - Implemented validation rules B1 through B12 following the design specification.
+   - Implemented global status aggregation (`PENDIENTE`, `BL_EN_PROCESO`, `SIN_BL`, `DISCREPANCIA`, `ADVERTENCIA`, `OK`).
+   - Implemented cryptographic fingerprint calculation (`verificacion_bl_huella`) using SHA-256 to avoid redundant processing and event duplication.
+   - Implemented `verificar_bl(pre_alta, fuente)` and `verificar_bl_referencia(referencia)` handling state transitions, review reasons with `[BL-...]` prefixes, automatic vs manual release logic, and coordinator WhatsApp notifications for outbox pre-altas.
+2. **State Machine Integration (`vacios/estados.py`)**:
+   - Added verification status lock in `faltantes_para_lista` and pre-transition validation.
+3. **Unit Tests (`vacios/tests.py`)**:
+   - Added `VerificacionBlTests` covering test cases 1 through 20 from spec section 11.
 
 ## Concerns
-None.
+None. Rollout phases configured via `VACIOS_VERIFICACION_BL_MODO` (defaulting to SOMBRA for safe initial deployment).
