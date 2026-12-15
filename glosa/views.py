@@ -17,6 +17,7 @@ from referencias.models import GlosaRegistro, Referencia
 
 from .models import DocumentoReferencia, GlosaAutomaticaResultado, GlosaEvento
 from .permisos import es_glosador
+from .signals import documento_procesado
 from .services_aaalac import AAALACError, aaalac_habilitado, obtener_eta_mercancia
 from .services_anotacion import generar_preforma_anotada
 from .services_correccion import (
@@ -36,6 +37,7 @@ from .services_procesamiento import (
     EXTENSIONES_PERMITIDAS, ArchivoInvalido, asincrono, calcular_hash, crear_documento, duplicado_activo,
     programar_procesamiento, validar_archivo,
 )
+from .signals import documento_procesado
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +251,7 @@ def glosa_documento_actualizar(request, doc_id):
         doc = programar_procesamiento(doc, usuario=request.user, evento_origen='CAMBIO_TIPO', clasificar=False)
 
     messages.success(request, f"Documento actualizado a {doc.get_tipo_documento_display()}.")
+    documento_procesado.send(sender=DocumentoReferencia, documento=doc)
     if not asincrono():
         _mensaje_extraccion(request, doc)
     return _redirect_detalle(num_refe)
@@ -279,6 +282,8 @@ def glosa_documento_reemplazar(request, doc_id):
         return _redirect_detalle(num_refe)
 
     messages.success(request, f"Documento {doc_anterior.get_tipo_documento_display()} reemplazado.")
+    documento_procesado.send(sender=DocumentoReferencia, documento=doc_anterior)
+    documento_procesado.send(sender=DocumentoReferencia, documento=nuevo)
     if not asincrono():
         _mensaje_extraccion(request, nuevo)
     return _redirect_detalle(num_refe)

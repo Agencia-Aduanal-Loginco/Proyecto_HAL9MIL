@@ -27,6 +27,7 @@ from .models import (
     PROCESAMIENTO_PROCESANDO, DocumentoReferencia, GlosaAutomaticaResultado,
     GlosaEvento,
 )
+from .signals import documento_procesado
 from .services_correccion import archivar_preformas_anteriores, recalcular_glosa
 from .services_extraccion import (
     ESTADO_OK as EXTRACCION_OK,
@@ -181,6 +182,7 @@ def procesar_documento(doc_id, usuario_id=None, evento_origen='SUBIDA', clasific
             referencia=doc.referencia, usuario=usuario, evento_origen=evento_origen,
             doc_afectado=doc, comentario=comentario,
         )
+        documento_procesado.send(sender=DocumentoReferencia, documento=doc)
     except Exception as e:  # noqa: BLE001 - se registra y se muestra en la página
         logger.exception('Glosa: error procesando documento %s', doc_id)
         DocumentoReferencia.objects.filter(pk=doc_id).update(
