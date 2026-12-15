@@ -124,6 +124,8 @@ if len(sys.argv) > 1 and sys.argv[1] == 'test':
 # ── Vacíos / pre-altas (app vacios) ───────────────────────────────────────────
 VACIOS_DIAS_LIBRES_DEFAULT = int(os.getenv('VACIOS_DIAS_LIBRES_DEFAULT', '7'))
 VACIOS_DIAS_VENTANA_DETECCION = int(os.getenv('VACIOS_DIAS_VENTANA_DETECCION', '30'))
+# Modo de verificación B/L: SOMBRA (solo calcula, no cambia estados), CANDADO (bloquea LISTA), ACTIVO (completo).
+VACIOS_VERIFICACION_BL_MODO = os.getenv('VACIOS_VERIFICACION_BL_MODO', 'SOMBRA')
 # Destinatarios de alertas (E.164 separados por coma) y del resumen diario (correos).
 VACIOS_WHATSAPP_COORDINADORES = os.getenv('VACIOS_WHATSAPP_COORDINADORES', '')
 VACIOS_EMAILS_RESUMEN = os.getenv('VACIOS_EMAILS_RESUMEN', '')

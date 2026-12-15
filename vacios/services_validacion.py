@@ -2,6 +2,7 @@
 Validador determinista V1-V11 para pre-altas y documentos de vacíos.
 """
 import logging
+from core.normalizacion import misma_guia
 from .iso6346 import validar_iso6346
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ def validar_documento_vacio(documento, pre_alta=None) -> dict:
     # V3: B/L coincide
     bl_doc = datos.get('bl')
     if pre_alta and pre_alta.bl and bl_doc:
-        if pre_alta.bl.upper() not in bl_doc.upper():
+        if not misma_guia(pre_alta.bl, bl_doc):
             reglas_fallidas.append('V3_BL_DISCREPANTE')
             confianza -= 0.2
 

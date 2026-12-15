@@ -5,6 +5,7 @@ Toda transicion pasa por `transicionar()` y toda edicion de datos por
 `actualizar_datos()`. Ambas validan, guardan y dejan evento en bitacora
 dentro de una misma transaccion, con la fila bloqueada.
 """
+from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
@@ -12,6 +13,7 @@ from core.permisos import usuario_tiene_modulo
 
 from .iso6346 import calcular_fecha_limite, normalizar_bl, validar_iso6346
 from .models import ESTADOS_TERMINALES, PreAltaEvento, PreAltaVacio
+from .services_verificacion_bl import verificar_bl
 
 GRUPO_VACIOS = 'Vacios'
 
@@ -60,6 +62,10 @@ def faltantes_para_lista(pre_alta):
         faltan.append('Fecha límite (falta fecha de arribo o días libres)')
     if pre_alta.requiere_revision:
         faltan.append('Revisión pendiente')
+    modo = getattr(settings, 'VACIOS_VERIFICACION_BL_MODO', 'SOMBRA').upper()
+    if modo != 'SOMBRA':
+        if pre_alta.verificacion_bl_estado not in ('OK', 'ADVERTENCIA'):
+            faltan.append('Verificación contra B/L de Glosa pendiente o con diferencias')
     return faltan
 
 
@@ -104,6 +110,9 @@ def transicionar(
         raise PermissionDenied('Solo el grupo Vacios puede modificar pre-altas.')
 
     detalles = detalles or ''
+
+    if nuevo_estado == 'LISTA':
+        verificar_bl(pre_alta, fuente='sistema')
 
     with transaction.atomic():
         actual = PreAltaVacio.objects.select_for_update().get(pk=pre_alta.pk)
