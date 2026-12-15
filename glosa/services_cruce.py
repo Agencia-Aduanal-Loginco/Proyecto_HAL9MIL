@@ -3,13 +3,11 @@ import re
 import unicodedata
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from core.normalizacion import norm_guia, misma_guia, norm_texto
 from .services_extraccion import normalizar_contenedor, contenedor_valido
 from .services_cruce_partidas import cruzar_partidas
 
-def normalizar_texto(texto):
-    if not texto:
-        return ''
-    return str(texto).strip().upper()
+normalizar_texto = norm_texto
 
 def normalizar_nombre(texto):
     if not texto:
@@ -500,20 +498,6 @@ def ejecutar_cruce(ref):
     }
 
 
-def _norm_guia(valor):
-    return re.sub(r'[^A-Z0-9]', '', str(valor or '').upper())
-
-
-def _misma_guia(a, b):
-    """Iguales, o una termina con la otra (algunos B/L omiten el prefijo SCAC)."""
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    corto, largo = sorted((a, b), key=len)
-    return len(corto) >= 6 and largo.endswith(corto)
-
-
 def _cruce_casa(ref, preforma_doc, preforma_datos, bl_docs, reglas, discrepancias, advertencias):
     """Reglas contra los datos sincronizados de CASA. Regresa True si hubo discrepancia.
 
@@ -527,13 +511,13 @@ def _cruce_casa(ref, preforma_doc, preforma_datos, bl_docs, reglas, discrepancia
     hubo_discrepancia = False
     preforma_id = preforma_doc.id if preforma_doc else None
 
-    guias_pf = [g for g in (_norm_guia(x) for x in preforma_datos.get('guias') or []) if g]
-    guias_casa = [g for g in (_norm_guia(x.numero_guia) for x in ref.guias.all()) if g]
+    guias_pf = [g for g in (norm_guia(x) for x in preforma_datos.get('guias') or []) if g]
+    guias_casa = [g for g in (norm_guia(x.numero_guia) for x in ref.guias.all()) if g]
     declaradas, fuente_decl = (guias_pf, 'PREFORMA') if guias_pf else (guias_casa, 'CASA')
 
     numeros_bl = []
     for d in bl_docs:
-        num = _norm_guia((d.datos_extraidos or {}).get('numero_bl'))
+        num = norm_guia((d.datos_extraidos or {}).get('numero_bl'))
         if num:
             numeros_bl.append((d, num))
 
@@ -544,7 +528,7 @@ def _cruce_casa(ref, preforma_doc, preforma_datos, bl_docs, reglas, discrepancia
         }]
         estado = "OK"
         for d, num in numeros_bl:
-            coincide = any(_misma_guia(num, g) for g in declaradas)
+            coincide = any(misma_guia(num, g) for g in declaradas)
             fuentes.append({"fuente": "BL", "documento_id": d.id, "valor": num, "coincide": coincide, "valido": True})
             if not coincide:
                 estado = "DISCREPANCIA"
@@ -572,7 +556,7 @@ def _cruce_casa(ref, preforma_doc, preforma_datos, bl_docs, reglas, discrepancia
     if not preforma_doc:
         return hubo_discrepancia
 
-    if guias_pf and guias_casa and not all(any(_misma_guia(g, c) for c in guias_casa) for g in guias_pf):
+    if guias_pf and guias_casa and not all(any(misma_guia(g, c) for c in guias_casa) for g in guias_pf):
         advertencias.append({
             "codigo": "CASA_GUIAS", "severidad": "ADVERTENCIA",
             "mensaje": f"Guías de la pre-forma ({', '.join(guias_pf)}) distintas a las de CASA ({', '.join(guias_casa)}).",

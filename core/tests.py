@@ -175,3 +175,21 @@ class ResolverDestinatarioTests(TestCase):
             email, nombre = resolver_destinatario('CAPT_INEXISTENTE')
             self.assertEqual(email, 'fallback@example.com')
             self.assertEqual(nombre, 'CAPT_INEXISTENTE')
+
+
+from core.normalizacion import norm_guia, misma_guia, norm_texto
+
+
+class NormalizacionCoreTests(TestCase):
+    def test_norm_guia(self):
+        self.assertEqual(norm_guia("MSCU-123456"), "MSCU123456")
+        self.assertEqual(norm_guia(None), "")
+
+    def test_misma_guia(self):
+        self.assertTrue(misma_guia("MSCU123456", "123456"))
+        self.assertFalse(misma_guia("MSCU123456", "HLBU123456"))
+
+    def test_norm_texto(self):
+        self.assertEqual(norm_texto("  ejemplo  "), "EJEMPLO")
+        self.assertEqual(norm_texto(""), "")
+
